@@ -3,8 +3,17 @@
 from __future__ import annotations
 
 import argparse
+import logging
 import sys
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass
+from pathlib import Path
+
+from pingme.clock import Clock, SystemClock
+from pingme.config import SECRET_VARS, ConfigError, Settings, load_settings
+from pingme.logging_setup import setup_logging
+from pingme.sources.errors import SourceError
+from pingme.storage.database import Database
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -52,10 +61,83 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+# Secrets each command needs; anything else is optional for that command.
+REQUIRED: dict[str, tuple[str, ...]] = {
+    "run": SECRET_VARS,
+    "ingest": ("MOODLE_ICS_URL", "GMAIL_ADDRESS", "GMAIL_APP_PASSWORD"),
+    "brief": ("GMAIL_ADDRESS", "GMAIL_APP_PASSWORD", "BRIEFING_RECIPIENT"),
+    "relogin": (),
+    "senders": (),
+    "allowlist": (),
+    "grades": ("LLM_API_KEY",),
+    "chat": ("LLM_API_KEY",),
+}
+
+
+@dataclass
+class App:
+    settings: Settings
+    db: Database
+    clock: Clock
+
+
+def make_app(args: argparse.Namespace) -> App:
+    required = REQUIRED.get(args.command, SECRET_VARS)
+    if args.command == "brief" and getattr(args, "dry_run", False):
+        required = ()
+    if args.command == "grades" and getattr(args, "action", "") == "show":
+        required = ()
+    settings = load_settings(args.env_file, args.config, required=required)
+    setup_logging(
+        settings.secret_values(),
+        level=logging.DEBUG if args.verbose else logging.INFO,
+        log_file=settings.log_file,
+    )
+    db = Database(settings.db_path)
+    db.initialise()
+    return App(settings=settings, db=db, clock=SystemClock())
+
+
+def cmd_relogin(app: App, args: argparse.Namespace) -> int:
+    from pingme.sources.browser import interactive_login
+    from pingme.sources.session import MoodleSessionManager
+
+    output = Path(args.output) if args.output else app.settings.browser_state_path
+    print("Opening a browser window. Log in to Moodle and approve the MFA prompt.")
+    print("The window closes by itself once your dashboard loads (5 minute limit).")
+    manager = MoodleSessionManager(app.db, app.clock)
+    ok = manager.relogin(lambda: interactive_login(app.settings.moodle_base_url, output))
+    if ok:
+        print(f"Saved the Moodle session to {output}.")
+        if args.output:
+            print("Copy it to the PingMe host's browser_state path (see README).")
+        return 0
+    print("Login did not finish within 5 minutes. Run the command again.", file=sys.stderr)
+    return 1
+
+
+COMMANDS: dict[str, Callable[[App, argparse.Namespace], int]] = {
+    "relogin": cmd_relogin,
+}
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
-    print(f"'{args.command}' is not implemented yet.", file=sys.stderr)
-    return 2
+    handler = COMMANDS.get(args.command)
+    if handler is None:
+        print(f"'{args.command}' is not implemented yet.", file=sys.stderr)
+        return 2
+    try:
+        app = make_app(args)
+        return handler(app, args)
+    except ConfigError as exc:
+        print(f"Configuration problem: {exc}", file=sys.stderr)
+        return 2
+    except SourceError as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return 1
+    except KeyboardInterrupt:
+        return 130
 
 
 if __name__ == "__main__":
