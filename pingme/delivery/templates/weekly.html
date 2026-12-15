@@ -1,0 +1,20 @@
+{% extends "_base.html" %}
+{% import "_brief_macros.html" as m %}
+{% block heading %}Weekly brief{% endblock %}
+{% block content %}
+{{ m.summary_block(brief) }}
+{{ m.alert_list(brief.stale_sources, "#fef2f2") }}
+{{ m.alert_list(brief.crunch_warnings, "#fffbeb") }}
+
+{{ m.section("Due in the next 7 days") }}
+{% if brief.upcoming %}{{ m.item_rows(brief.upcoming) }}
+{% else %}<p style="margin:0;color:#71717a;">Nothing is due in the next 7 days.</p>{% endif %}
+
+{% if brief.events %}
+{{ m.section("Calendar events") }}
+{{ m.item_rows(brief.events) }}
+{% endif %}
+
+{{ m.changes_block(brief, "weekly") }}
+{{ m.notes_block(brief) }}
+{% endblock %}

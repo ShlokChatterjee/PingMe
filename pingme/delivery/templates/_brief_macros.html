@@ -1,0 +1,55 @@
+{% macro alert_list(items, color) -%}
+{% if items %}
+<div style="background:{{ color }};border-radius:6px;padding:10px 14px;margin:12px 0;">
+  {% for line in items %}<div style="margin:2px 0;">{{ line }}</div>{% endfor %}
+</div>
+{% endif %}
+{%- endmacro %}
+
+{% macro item_rows(items) -%}
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border-collapse:collapse;">
+{% for i in items %}
+<tr>
+  <td style="padding:8px 0;border-bottom:1px solid #f4f4f5;vertical-align:top;">
+    <div style="font-weight:600;">{{ i.title }}{% if i.weight %} <span style="font-weight:400;color:#b45309;">({{ "%.0f"|format(i.weight * 100) }}%)</span>{% endif %}</div>
+    <div style="font-size:13px;color:#52525b;">
+      {% if i.course %}{{ i.course }}{% endif %}{% if i.course and i.due_display %} &middot; {% endif %}{% if i.due_display %}due {{ i.due_display }}{% endif %}
+      {% if i.detail %}&middot; {{ i.detail }}{% endif %}
+    </div>
+  </td>
+</tr>
+{% endfor %}
+</table>
+{%- endmacro %}
+
+{% macro section(title) -%}
+<h2 style="font-size:16px;margin:22px 0 6px 0;">{{ title }}</h2>
+{%- endmacro %}
+
+{% macro changes_block(brief, label) -%}
+{{ section("Changes since the last " ~ label ~ " brief") }}
+{% if brief.changes %}
+<ul style="margin:0;padding-left:20px;">
+{% for c in brief.changes %}<li style="margin:4px 0;"><strong>{{ c.title }}</strong>{% if c.course %} ({{ c.course }}){% endif %}: {{ c.detail }}</li>{% endfor %}
+</ul>
+{% else %}<p style="margin:0;color:#71717a;">No changes.</p>{% endif %}
+{% if brief.announcements %}
+{{ section("New announcements") }}
+<ul style="margin:0;padding-left:20px;">
+{% for a in brief.announcements %}<li style="margin:4px 0;">{{ a.title }} ({{ a.course }})</li>{% endfor %}
+</ul>
+{% endif %}
+{%- endmacro %}
+
+{% macro summary_block(brief) -%}
+<p style="margin:12px 0;{% if not brief.summary_available %}color:#71717a;font-style:italic;{% endif %}">{{ brief.summary }}</p>
+{%- endmacro %}
+
+{% macro notes_block(brief) -%}
+{% if brief.warnings %}
+{{ section("Notes") }}
+<ul style="margin:0;padding-left:20px;font-size:14px;color:#52525b;">
+{% for w in brief.warnings %}<li style="margin:4px 0;">{{ w }}</li>{% endfor %}
+</ul>
+{% endif %}
+{%- endmacro %}
