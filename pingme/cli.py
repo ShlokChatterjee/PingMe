@@ -116,17 +116,59 @@ def cmd_relogin(app: App, args: argparse.Namespace) -> int:
     return 1
 
 
+def cmd_senders(app: App, args: argparse.Namespace) -> int:
+    from pingme.sender_list import build_sender_list, format_sender_list, mark_printed
+
+    senders = build_sender_list(app.db)
+    print(format_sender_list(senders))
+    if senders.addresses:
+        mark_printed(app.db)
+    return 0
+
+
+def cmd_allowlist(app: App, args: argparse.Namespace) -> int:
+    from pingme.sender_list import allowlist_add, allowlist_entries, allowlist_remove
+
+    if args.action == "add":
+        try:
+            pattern = allowlist_add(app.db, args.pattern, args.label)
+        except ValueError as exc:
+            print(exc, file=sys.stderr)
+            return 2
+        print(f"Added {pattern}. Run `python -m pingme senders` and update the Outlook rule.")
+    elif args.action == "remove":
+        if not allowlist_remove(app.db, args.pattern):
+            print(f"{args.pattern} is not in the allowlist.", file=sys.stderr)
+            return 1
+        print(f"Removed {args.pattern}.")
+    else:
+        entries = allowlist_entries(app.db)
+        if not entries:
+            print("The allowlist is empty.")
+        for pattern, label in entries:
+            print(f"{pattern}" + (f"  ({label})" if label else ""))
+    return 0
+
+
 COMMANDS: dict[str, Callable[[App, argparse.Namespace], int]] = {
     "relogin": cmd_relogin,
+    "senders": cmd_senders,
+    "allowlist": cmd_allowlist,
 }
+
+
+def _not_ready(app: App, args: argparse.Namespace) -> int:
+    print(f"'{args.command}' is not implemented yet.", file=sys.stderr)
+    return 2
+
+
+for _name in ("run", "ingest", "brief", "grades", "chat"):
+    COMMANDS.setdefault(_name, _not_ready)
 
 
 def main(argv: Sequence[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
-    handler = COMMANDS.get(args.command)
-    if handler is None:
-        print(f"'{args.command}' is not implemented yet.", file=sys.stderr)
-        return 2
+    handler = COMMANDS[args.command]
     try:
         app = make_app(args)
         return handler(app, args)
