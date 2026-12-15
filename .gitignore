@@ -1,0 +1,13 @@
+# Secrets and local config
+.env
+config.yaml
+
+# Local data: database, saved browser sessions, downloaded outlines
+data/
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+.pytest_cache/
+.ruff_cache/
