@@ -1,0 +1,18 @@
+From: =?utf-8?q?Fran=C3=A7ois_L=C3=A9vesque?= <flevesque@upei.ca>
+To: student@upei.ca
+Subject: =?utf-8?b?UsOpc3Vtw6kgZHUgY291cnMg4oCUIEZSRU4gMTEwMA==?=
+Date: Tue, 15 Dec 2026 11:30:00 -0400
+Message-ID: <fr-003@upei.ca>
+MIME-Version: 1.0
+Content-Type: multipart/alternative; boundary="b1"
+
+--b1
+Content-Type: text/plain; charset="utf-8"
+Content-Transfer-Encoding: quoted-printable
+
+Voici le r=C3=A9sum=C3=A9.
+--b1
+Content-Type: text/html; charset="utf-8"
+
+<p>Voici le résumé.</p>
+--b1--
