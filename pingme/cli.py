@@ -150,10 +150,111 @@ def cmd_allowlist(app: App, args: argparse.Namespace) -> int:
     return 0
 
 
+def make_llm(app: App):
+    from pingme.intelligence.llm import AnthropicLLM
+
+    return AnthropicLLM(app.settings.llm_api_key, timeout=app.settings.llm_timeout_seconds)
+
+
+def cmd_grades(app: App, args: argparse.Namespace) -> int:
+    from pingme.intelligence import grade_weights as gw
+
+    if args.action == "show":
+        rows = gw.stored_weights(app.db)
+        if not rows:
+            print("No grade weights stored. Run `python -m pingme grades import`.")
+        for r in rows:
+            state = "confirmed" if r["confirmed_at"] else "unconfirmed"
+            print(
+                f"{r['semester']}  {r['course']}: {r['component']} {r['weight'] * 100:.1f}%"
+                f" ({state})"
+            )
+        return 0
+    return run_grade_import(app, args, make_llm(app))
+
+
+def run_grade_import(app: App, args: argparse.Namespace, llm, ask=input, say=print) -> int:
+    from pingme.intelligence import grade_weights as gw
+    from pingme.sources import outline_fetcher as of
+
+    assignments = app.db.items(source="moodle", item_type="assignment")
+    courses = sorted({a.course for a in assignments if a.course})
+    if args.course:
+        courses = [c for c in courses if c.lower() == args.course.lower()] or [args.course]
+    if not courses:
+        say("No Moodle courses stored yet. Run `python -m pingme ingest --once` first.")
+        return 1
+    semester = gw.current_semester(app.clock.now(), app.settings.timezone)
+    browser = None
+    saved = 0
+    try:
+        for course in courses:
+            course_items = [a for a in assignments if a.course == course]
+            if args.file:
+                path = Path(args.file)
+            else:
+                course_id = next(
+                    (
+                        a.metadata.get("course_id")
+                        for a in course_items
+                        if a.metadata.get("course_id")
+                    ),
+                    None,
+                )
+                if course_id is None:
+                    say(f"{course}: course id unknown; rerun ingestion or use --file.")
+                    continue
+                if browser is None:
+                    from pingme.sources.browser import MoodleBrowser
+
+                    browser = MoodleBrowser(
+                        app.settings.moodle_base_url, app.settings.browser_state_path
+                    ).__enter__()
+                browser.goto(f"{app.settings.moodle_base_url}/course/view.php?id={course_id}")
+                candidates = of.find_outline_candidates(
+                    browser.page.content(), app.settings.moodle_base_url
+                )
+                if not candidates:
+                    answer = ask(
+                        f"{course}: no outline found. Path to the outline file (Enter to skip): "
+                    ).strip()
+                    if not answer:
+                        continue
+                    path = Path(answer)
+                else:
+                    choice = gw.choose_file([c.name for c in candidates], ask, say)
+                    if choice is None:
+                        continue
+                    path = of.download_outline(
+                        browser,
+                        candidates[choice],
+                        app.settings.outlines_dir / of.safe_filename(course),
+                    )
+            say(f"\n{course}: reading {path.name} ...")
+            text = of.extract_text(path)
+            try:
+                proposal = gw.propose_weights(
+                    llm, app.settings.grade_model, course, text, course_items
+                )
+            except gw.GradeImportError as exc:
+                say(str(exc))
+                continue
+            if gw.confirm_proposal(proposal, ask, say):
+                gw.save_weights(app.db, proposal, semester, app.clock)
+                saved += 1
+                say(f"Saved {course}.")
+    finally:
+        if browser is not None:
+            browser.close()
+    say(f"\nDone: {saved} course(s) saved.")
+    return 0
+
+
 COMMANDS: dict[str, Callable[[App, argparse.Namespace], int]] = {
     "relogin": cmd_relogin,
     "senders": cmd_senders,
     "allowlist": cmd_allowlist,
+    "grades": cmd_grades,
 }
 
 
@@ -162,7 +263,7 @@ def _not_ready(app: App, args: argparse.Namespace) -> int:
     return 2
 
 
-for _name in ("run", "ingest", "brief", "grades", "chat"):
+for _name in ("run", "ingest", "brief", "chat"):
     COMMANDS.setdefault(_name, _not_ready)
 
 

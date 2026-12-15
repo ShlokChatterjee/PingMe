@@ -471,13 +471,16 @@ def scrape_moodle(
             page.goto(f"{base}/mod/assign/index.php?id={course.id}")
             index_items = parse_assignment_index(page.html(), name, tz, sel)
             course_events = events_by_course.pop(name, [])
-            result.items.extend(_merge_assignments(course_events, index_items))
+            course_items = _merge_assignments(course_events, index_items)
 
             page.goto(f"{base}/course/view.php?id={course.id}")
             forum_url = parse_news_forum_link(page.html(), base, sel)
             if forum_url:
                 page.goto(forum_url)
-                result.items.extend(parse_news_forum(page.html(), name, sel))
+                course_items.extend(parse_news_forum(page.html(), name, sel))
+            for item in course_items:
+                item.metadata["course_id"] = course.id
+            result.items.extend(course_items)
 
             page.goto(f"{base}/user/index.php?id={course.id}&perpage=5000")
             result.teachers[name] = parse_participants(page.html(), name, sel)

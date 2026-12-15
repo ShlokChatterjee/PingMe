@@ -44,3 +44,44 @@ def test_senders_on_empty_database(cli_env, capsys):
 def test_missing_secret_reports_variable(cli_env, capsys):
     assert main(["chat"]) == 2
     assert "LLM_API_KEY" in capsys.readouterr().err
+
+
+def test_grade_import_with_file(cli_env, capsys, clock):
+    import argparse
+
+    from pingme.cli import App, run_grade_import
+    from pingme.clock import iso
+    from pingme.config import Settings
+    from pingme.intelligence.ranking import confirmed_weights
+    from pingme.storage.database import Database
+    from tests.fakes import FakeLLM
+
+    db = Database(cli_env / "t.db")
+    db.initialise()
+    now = iso(clock.now())
+    with db.connect() as conn:
+        conn.execute(
+            "INSERT INTO scraped_items (id, source, item_type, item_id, title, course, "
+            "first_seen_at, last_seen_at) VALUES (1, 'moodle', 'assignment', 'assign:1', 'A1', "
+            "'CS 2910', ?, ?)",
+            (now, now),
+        )
+    outline = cli_env / "outline.txt"
+    outline.write_text("Assignments (1) 40%, Final 60%", encoding="utf-8")
+    llm = FakeLLM(
+        [
+            {
+                "components": [
+                    {"name": "Assignments", "weight_percent": 40, "type": "assignment", "count": 1},
+                    {"name": "Final", "weight_percent": 60, "type": "exam", "count": 0},
+                ],
+                "mapping": [{"assignment_id": 1, "component": "Assignments"}],
+            }
+        ]
+    )
+    app = App(settings=Settings(), db=db, clock=clock)
+    args = argparse.Namespace(course=None, file=str(outline))
+    out = []
+    assert run_grade_import(app, args, llm, ask=lambda q: "c", say=out.append) == 0
+    assert confirmed_weights(db) == {1: 0.4}
+    assert any("Saved CS 2910" in line for line in out)
