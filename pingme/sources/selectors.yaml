@@ -1,0 +1,38 @@
+# CSS selectors for Moodle pages, used when Moodle's own AJAX calls are refused
+# and for pages that have no AJAX equivalent. Adjust these when UPEI's Moodle
+# markup differs; a selector that matches nothing raises an error naming its key.
+
+dashboard:
+  course_link: 'a[href*="/course/view.php?id="]'
+
+course_page:
+  # The course's Announcements (news) forum link.
+  news_forum_link: 'a[href*="/mod/forum/view.php"]'
+  news_forum_text: 'Announcements'
+
+assign_index:
+  table: 'table.generaltable'
+  row: 'tbody tr'
+  name_link: 'a[href*="/mod/assign/view.php"]'
+  # 0-based columns of the index table: Topic | Assignments | Due date | Submission | Grade
+  due_column: 2
+  submission_column: 3
+  grade_column: 4
+  empty_notice: '.alert, #notice, .box.generalbox'
+  submitted_text: ['submitted for grading', 'submitted']
+  due_format: '%A, %d %B %Y, %I:%M %p'
+
+news_forum:
+  discussion: 'tr.discussion'
+  title_link: 'th.topic a, td.topic a'
+  author: '.author, td.author'
+  posted_time: 'time[datetime]'
+  empty_notice: '.forumnodiscuss, .alert'
+
+participants:
+  table: 'table#participants'
+  row: 'tbody tr'
+  name: 'th a, td.c1 a'
+  email: 'td.c2, td[data-column="email"]'
+  roles: 'td.c3, td[data-column="roles"]'
+  teacher_roles: ['teacher', 'non-editing teacher', 'instructor', 'teaching assistant']

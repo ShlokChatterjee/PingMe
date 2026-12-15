@@ -145,3 +145,12 @@ def test_batch_is_atomic(db, clock):
 def test_source_mismatch_rejected(db, clock):
     with pytest.raises(ValueError):
         apply_batch(db, "gmail", [assignment()], True, clock)
+
+
+def test_removable_predicate_limits_removal(db, clock):
+    apply_batch(db, "moodle", [assignment("assign:1"), assignment("quiz:2")], True, clock)
+    report = apply_batch(
+        db, "moodle", [], True, clock, removable=lambda item_id: item_id.startswith("assign:")
+    )
+    assert report.count("removed") == 1
+    assert db.get_item("moodle", "quiz:2").removed_at is None

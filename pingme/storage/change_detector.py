@@ -10,7 +10,7 @@ from __future__ import annotations
 import json
 import re
 import sqlite3
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 
 from pingme.clock import Clock, iso, normalize_iso
 from pingme.storage.database import Database
@@ -62,11 +62,13 @@ def apply_batch(
     items: Iterable[ScrapedItem],
     complete: bool,
     clock: Clock,
+    removable: Callable[[str], bool] | None = None,
 ) -> ChangeReport:
     """Store one source's batch in a single transaction and return what changed.
 
     `complete` means every part of the source was read without error; only then can
     missing items be marked removed, and only for sources in REMOVABLE_SOURCES.
+    `removable`, when given, further limits removal to the item ids it accepts.
     """
     now = iso(clock.now())
     batch: dict[str, ScrapedItem] = {}
@@ -103,7 +105,9 @@ def apply_batch(
 
         if complete and source in REMOVABLE_SOURCES:
             for item_id, row in existing.items():
-                if item_id not in batch and row["removed_at"] is None:
+                if item_id in batch or row["removed_at"] is not None:
+                    continue
+                if removable is None or removable(item_id):
                     conn.execute(
                         "UPDATE scraped_items SET removed_at = ? WHERE id = ?", (now, row["id"])
                     )
