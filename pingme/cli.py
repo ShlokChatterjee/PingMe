@@ -329,6 +329,16 @@ def cmd_run(app: App, args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_chat(app: App, args: argparse.Namespace) -> int:
+    from pingme.intelligence.chat_agent import ChatAgent, chat_loop
+
+    agent = ChatAgent(app.db, app.settings, app.clock, make_llm(app), redact=args.redact)
+    if args.redact:
+        print("Redacted mode: email bodies are not sent to the model.")
+    chat_loop(agent)
+    return 0
+
+
 COMMANDS: dict[str, Callable[[App, argparse.Namespace], int]] = {
     "relogin": cmd_relogin,
     "senders": cmd_senders,
@@ -337,16 +347,8 @@ COMMANDS: dict[str, Callable[[App, argparse.Namespace], int]] = {
     "run": cmd_run,
     "ingest": cmd_ingest,
     "brief": cmd_brief,
+    "chat": cmd_chat,
 }
-
-
-def _not_ready(app: App, args: argparse.Namespace) -> int:
-    print(f"'{args.command}' is not implemented yet.", file=sys.stderr)
-    return 2
-
-
-for _name in ("chat",):
-    COMMANDS.setdefault(_name, _not_ready)
 
 
 def main(argv: Sequence[str] | None = None) -> int:
