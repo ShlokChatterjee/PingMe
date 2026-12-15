@@ -92,7 +92,9 @@ def test_fts_follows_updates(db):
 
 
 def test_fts_query_escaping():
-    assert fts_query('what\'s "A3"?') == '"what" "s" "a3"'
+    assert fts_query('what\'s "A3"?') == '"a3"'
+    assert fts_query("linked lists linked") == '"linked" OR "lists"'
+    assert fts_query("what is") == '"what" OR "is"'
     assert fts_query("  ") is None
 
 

@@ -39,15 +39,71 @@ def row_to_item(row: sqlite3.Row) -> StoredItem:
     )
 
 
-def fts_query(text: str) -> str | None:
-    """Turn free text into a safe FTS5 query: every word quoted, all words required.
+STOPWORDS = frozenset(
+    [
+        "a",
+        "an",
+        "and",
+        "any",
+        "are",
+        "as",
+        "at",
+        "be",
+        "by",
+        "do",
+        "does",
+        "for",
+        "from",
+        "has",
+        "have",
+        "how",
+        "i",
+        "in",
+        "is",
+        "it",
+        "its",
+        "me",
+        "my",
+        "of",
+        "on",
+        "or",
+        "s",
+        "so",
+        "t",
+        "that",
+        "the",
+        "this",
+        "to",
+        "was",
+        "what",
+        "when",
+        "where",
+        "which",
+        "who",
+        "why",
+        "will",
+        "with",
+        "you",
+        "your",
+        "due",
+        "about",
+        "there",
+    ]
+)
 
-    Quotes, apostrophes and operators in user text never reach FTS5 syntax.
+
+def fts_query(text: str) -> str | None:
+    """Turn free text into a safe FTS5 query.
+
+    Every word is quoted, so quotes, apostrophes and operators in user text never
+    reach FTS5 syntax. Filler words are dropped and the rest are OR-ed; bm25 ranks
+    items matching more words first.
     """
     words = re.findall(r"\w+", text.lower())
-    if not words:
+    terms = [w for w in words if w not in STOPWORDS] or words
+    if not terms:
         return None
-    return " ".join(f'"{w}"' for w in words)
+    return " OR ".join(f'"{w}"' for w in dict.fromkeys(terms))
 
 
 class Database:
