@@ -58,6 +58,15 @@ class ChatAgent:
         )
 
     def ask(self, question: str) -> ChatAnswer:
+        """Answer one question. On LLMError the history is left as it was before."""
+        checkpoint = len(self.messages)
+        try:
+            return self._ask(question)
+        except LLMError:
+            del self.messages[checkpoint:]
+            raise
+
+    def _ask(self, question: str) -> ChatAnswer:
         self.messages.append({"role": "user", "content": question})
         system = self.system_prompt()
         seen_ids: set[int] = set()

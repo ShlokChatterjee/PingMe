@@ -110,3 +110,13 @@ def test_chat_loop_handles_llm_failure_and_quit(db, settings, clock):
     out = []
     chat_loop(ChatAgent(db, settings, clock, llm), read=lambda p: next(inputs), write=out.append)
     assert any("unavailable" in line for line in out)
+
+
+def test_failed_call_leaves_history_unchanged(db, settings, clock):
+    llm = FakeLLM(chat_replies=[LLMError("timed out"), text_turn("Fine now.")])
+    agent = ChatAgent(db, settings, clock, llm)
+    with pytest.raises(LLMError):
+        agent.ask("first")
+    assert agent.messages == []
+    agent.ask("second")
+    assert [m["role"] for m in agent.messages] == ["user", "assistant"]
