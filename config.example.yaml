@@ -1,0 +1,41 @@
+# Optional settings. Copy to config.yaml to override any default below.
+# Secrets do not belong here: they live in .env.
+
+timezone: America/Halifax
+
+moodle:
+  base_url: https://moodle.upei.ca
+
+ingestion:
+  interval_hours: 3
+  # A brief runs a fresh ingestion first when the last one is older than this.
+  fresh_before_brief_minutes: 60
+  # Time budget for that pre-brief ingestion.
+  pre_brief_budget_seconds: 300
+
+briefs:
+  daily_time: "07:00"
+  weekly_day: sun
+  weekly_time: "19:00"
+  retry_attempts: 3
+  retry_delay_seconds: 300
+
+crunch:
+  # A crunch is min_items or more items, or min_weight or more combined
+  # confirmed weight, due within any window_hours window in the next horizon_days.
+  min_items: 3
+  min_weight: 0.15
+  window_hours: 48
+  horizon_days: 10
+
+llm:
+  brief_model: claude-haiku-5-5
+  chat_model: claude-haiku-5-5
+  grade_model: claude-sonnet-5-5
+  timeout_seconds: 20
+
+paths:
+  database: data/pingme.db
+  browser_state: data/browser_state/moodle.json
+  outlines: data/outlines
+  log_file: data/pingme.log
