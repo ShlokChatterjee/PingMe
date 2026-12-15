@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import contextlib
 import logging
 import sys
 from collections.abc import Callable, Sequence
@@ -63,8 +64,9 @@ def build_parser() -> argparse.ArgumentParser:
 
 # Secrets each command needs; anything else is optional for that command.
 REQUIRED: dict[str, tuple[str, ...]] = {
-    "run": SECRET_VARS,
+    "run": ("MOODLE_ICS_URL", "GMAIL_ADDRESS", "GMAIL_APP_PASSWORD", "BRIEFING_RECIPIENT"),
     "ingest": ("MOODLE_ICS_URL", "GMAIL_ADDRESS", "GMAIL_APP_PASSWORD"),
+    # Briefs build without the Claude key (KTD-6); the summary then reads unavailable.
     "brief": ("GMAIL_ADDRESS", "GMAIL_APP_PASSWORD", "BRIEFING_RECIPIENT"),
     "relogin": (),
     "senders": (),
@@ -250,11 +252,91 @@ def run_grade_import(app: App, args: argparse.Namespace, llm, ask=input, say=pri
     return 0
 
 
+def make_sender(app: App):
+    from pingme.delivery.email_sender import EmailSender
+
+    return EmailSender(app.settings)
+
+
+def make_ingestor(app: App, notify: bool = True):
+    from pingme.ingest import EmailNotifier, Ingestor
+
+    notifier = EmailNotifier(make_sender(app), app.settings) if notify else None
+    return Ingestor(app.db, app.settings, app.clock, notifier=notifier)
+
+
+def optional_llm(app: App):
+    return make_llm(app) if app.settings.llm_api_key else None
+
+
+def cmd_ingest(app: App, args: argparse.Namespace) -> int:
+    notify = bool(app.settings.briefing_recipient)
+    result = make_ingestor(app, notify=notify).run()
+    for source_result in result.results:
+        print(source_result.describe())
+    return 0 if any(r.error is None and not r.skipped for r in result.results) else 1
+
+
+def cmd_brief(app: App, args: argparse.Namespace) -> int:
+    if args.dry_run:
+        from pingme.intelligence.brief_builder import build_brief, render_text
+
+        brief = build_brief(app.db, app.settings, app.clock, args.kind, optional_llm(app))
+        print(render_text(brief))
+        return 0
+    from pingme.scheduler.jobs import run_brief_job
+
+    ingestor = make_ingestor(app)
+    _, delivered = run_brief_job(
+        args.kind,
+        app.db,
+        app.settings,
+        app.clock,
+        lambda deadline: ingestor.run(deadline),
+        optional_llm(app),
+        make_sender(app),
+    )
+    print("Brief sent." if delivered else "The brief could not be sent; see the log.")
+    return 0 if delivered else 1
+
+
+def cmd_run(app: App, args: argparse.Namespace) -> int:
+    from pingme.scheduler.jobs import configure_scheduler, make_blocking_scheduler, run_brief_job
+
+    ingestor = make_ingestor(app)
+    llm = optional_llm(app)
+    sender = make_sender(app)
+
+    def ingest_job() -> None:
+        ingestor.run()
+
+    def brief_job(kind: str) -> None:
+        run_brief_job(kind, app.db, app.settings, app.clock, lambda d: ingestor.run(d), llm, sender)
+
+    scheduler = configure_scheduler(
+        make_blocking_scheduler(app.settings), app.settings, ingest_job, brief_job
+    )
+    logging.getLogger("pingme").info(
+        "PingMe running: ingestion every %s h, daily brief %s, weekly brief %s %s (%s)",
+        app.settings.ingest_interval_hours,
+        app.settings.daily_time,
+        app.settings.weekly_day,
+        app.settings.weekly_time,
+        app.settings.timezone,
+    )
+    with contextlib.suppress(KeyboardInterrupt, SystemExit):
+        scheduler.start()
+    return 0
+
+
 COMMANDS: dict[str, Callable[[App, argparse.Namespace], int]] = {
     "relogin": cmd_relogin,
     "senders": cmd_senders,
     "allowlist": cmd_allowlist,
     "grades": cmd_grades,
+    "run": cmd_run,
+    "ingest": cmd_ingest,
+    "brief": cmd_brief,
 }
 
 
@@ -263,7 +345,7 @@ def _not_ready(app: App, args: argparse.Namespace) -> int:
     return 2
 
 
-for _name in ("run", "ingest", "brief", "chat"):
+for _name in ("chat",):
     COMMANDS.setdefault(_name, _not_ready)
 
 

@@ -85,3 +85,26 @@ def test_grade_import_with_file(cli_env, capsys, clock):
     assert run_grade_import(app, args, llm, ask=lambda q: "c", say=out.append) == 0
     assert confirmed_weights(db) == {1: 0.4}
     assert any("Saved CS 2910" in line for line in out)
+
+
+def test_brief_dry_run_prints_without_delivering(cli_env, capsys):
+    from pingme.storage.database import Database
+
+    assert main(["brief", "daily", "--dry-run"]) == 0
+    out = capsys.readouterr().out
+    assert "PingMe Daily brief" in out
+    assert "Nothing is due today or tomorrow." in out
+    db = Database(cli_env / "data" / "pingme.db")
+    with db.connect() as conn:
+        assert (
+            conn.execute(
+                "SELECT COUNT(*) FROM briefings WHERE delivered_at IS NOT NULL"
+            ).fetchone()[0]
+            == 0
+        )
+
+
+def test_ingest_requires_feed_and_gmail_settings(cli_env, capsys):
+    assert main(["ingest", "--once"]) == 2
+    err = capsys.readouterr().err
+    assert "MOODLE_ICS_URL" in err and "GMAIL_APP_PASSWORD" in err
