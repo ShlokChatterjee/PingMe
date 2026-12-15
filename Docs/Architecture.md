@@ -1,6 +1,6 @@
 # PingMe — System Architecture
 
-Dec 12, 2026 · @Shlok · Updated Dec 15, 2026 to match `docs/plans/2026-12-15-001-feat-pingme-v1-plan.md`
+Dec 12, 2026 · @Shlok · Updated Dec 15, 2026 to match `docs/plans/2026-12-15-001-feat-pingme-v1-plan.md` and the v1 implementation
 
 ## System Overview
 
@@ -105,15 +105,17 @@ Senders missing from the rule never reach PingMe; this flow keeps that gap small
 
 A Playwright instance scrapes Moodle. It never automates the login form or MFA. The saved browser state (cookies and local storage) is created by the re-login command.
 
-The **Moodle parser** prefers Moodle's own page data requests and falls back to CSS selectors kept in `selectors.yaml` for server-rendered pages, which change rarely. It returns a list of `ScrapedItem` objects with a consistent shape, plus the teacher list for each course.
+The **Moodle parser** (`pingme/sources/moodle_parser.py`) calls Moodle's own AJAX service from inside the logged-in page (`core_course_get_enrolled_courses_by_timeline_classification` for courses, `core_calendar_get_action_events_by_timesort` for upcoming deadlines and their event ids) and parses server-rendered pages with CSS selectors kept in `selectors.yaml` (BeautifulSoup): the assignment index (`mod/assign/index.php`) for every assignment's due date and submission status, the Announcements forum, and the participants page for teachers. A refused AJAX call falls back to page parsing; a selector that matches nothing raises an error naming its key. It returns `ScrapedItem` objects, the teacher list per course, and a `complete` flag that is true only when every course parsed.
+
+Only items that a complete scrape re-reads from a full listing (assignments from the index page, announcements) can be marked removed. Quizzes and other action-event-only items drop out of Moodle's upcoming list once done, so their absence is not treated as removal.
 
 ### Gmail Reader
 
-Reads new messages from the PingMe Gmail inbox (Gmail API or IMAP with the app password — chosen during planning). Because the Outlook rule uses **Redirect**, the From field is the original sender. Each message becomes a `ScrapedItem` with `item_type = 'email'`. Gmail message IDs are the `item_id`, so a message is never processed twice.
+Reads new messages from the PingMe Gmail inbox over IMAP with the same app password used for sending, behind a `MailSource` interface so an OAuth reader can replace it in one module. The mailbox is opened read-only and read incrementally: the cursor (`UIDVALIDITY:last UID`) is stored in `source_status.cursor` and advances only after the batch is stored. Because the Outlook rule uses **Redirect**, the From field is the original sender. Each message becomes a `ScrapedItem` with `item_type = 'email'` and the `Message-ID` as `item_id`, so a message is never stored twice. Mail sent by the PingMe address itself is skipped.
 
 ### Session Manager
 
-Tracks one state per source: `valid`, `expired`, or `failing`. Only Moodle can become `expired`; the ICS and Gmail readers can only fail. It checks Moodle validity before each scrape, records the time of the last successful run per source, sends the expiry notification once per expiry, and provides the `relogin` command that opens a visible browser and saves the new state.
+Tracks one state per source: `valid`, `expired`, or `failing`. Only Moodle can become `expired` (a load that lands on a Microsoft or Moodle login page); any source becomes `failing` after three consecutive non-auth errors and returns to `valid` on the next success. It records the last successful run per source, sends the expiry notification once per expiry (retrying next cycle if sending failed), and provides the `relogin` command that opens a visible browser and saves the new state. While expired, Moodle is not scraped, unless the session file is newer than the expiry (a session copied in from another machine).
 
 ### Sender List
 
@@ -121,7 +123,7 @@ Builds the address list for the Outlook redirect rule from `course_teachers` plu
 
 ### ICS Reader
 
-Downloads the Moodle calendar export URL every scrape cycle. It needs no session, so due dates and deadline moves stay current even when every login has expired. Its events are matched to Moodle assignments where possible.
+Downloads the Moodle calendar export URL every scrape cycle. It needs no session, so due dates and deadline moves stay current even when every login has expired. Each event stores its Moodle event id as `link_key`; briefs and chat merge a `.ics` row with the Moodle row sharing that key (or, failing that, the same course and title), preferring Moodle's fields unless Moodle is stale. Error messages never include the feed URL, which embeds a private token.
 
 ### Change Detector
 
@@ -141,25 +143,25 @@ Builds a `Briefing` from the store, not from a queue:
 - **Daily** — due today and tomorrow; changes since the last daily; relevant overnight emails summarized and tagged by course; crunch warnings; stale-source notes.
 - **Weekly** — everything due in the next 7 days ranked by urgency and grade weight; calendar events for the week; changes since the last weekly; crunch warnings.
 
-Deadline changes render as "A3 moved from Fri to Wed". **Crunch warnings** look about 10 days ahead and flag days where heavy items cluster (threshold set during planning).
+Deadline changes render as "A3 moved from Fri to Wed" (with dates when more than 6 days apart). A change seen by both Moodle and the `.ics` feed appears once. **Crunch warnings** slide a 48-hour window across the next 10 days and flag windows with 3 or more open items, or at least two items totalling 15% or more of confirmed weight; overlapping windows merge into one warning. All thresholds are configurable. The first ingestion of a source is not reported as a flood of "new" items.
 
-Only redirected emails (teachers and allowlisted senders) exist in the store, so only those can reach the LLM. The LLM returns structured JSON that the delivery layer renders into HTML.
+The brief is assembled deterministically. The LLM writes only the summary paragraph and one-line email summaries, returned as JSON matching a schema (`output_config.format`); if the call fails or times out, the brief still sends with "AI summary unavailable". Only redirected emails (teachers and allowlisted senders) exist in the store, so only those can reach the LLM.
 
 ### Chat Agent
 
 A CLI chat where the LLM answers by calling structured query tools over SQLite, then cites the items it used:
 
-- `assignments(date_from, date_to, course, status)`
-- `emails(sender, course, date_from, date_to, text)`
-- `changes(since, course)`
-- `workload(date_from, date_to)` — counts and grade weight per day/week, for questions like "What's my heaviest week this month?"
-- `search(text)` — SQLite FTS5 full-text search, with the user's text escaped before matching
+- `assignments(range, start, end, course, include_done, include_events)` — named ranges (`today`, `this_week`, `next_month`, ...) in local time, weeks Monday to Sunday
+- `emails(days_back, sender, course)`
+- `changes(days_back, course)`
+- `workload(range, group_by)` — counts and confirmed weight per week or day, plus the heaviest period
+- `search(query)` — SQLite FTS5 full-text search; every word is quoted before matching
 
-Target latency: under 5 seconds per answer.
+Each tool returns compact rows with item ids; answers cite them as `[#12]`. The loop is capped at 5 tool rounds. `chat --redact` keeps email bodies out of tool results. Target latency: under 5 seconds per answer (Claude Haiku 5.5 at low effort).
 
 ### Grade Weight Extractor
 
-Once per semester, downloads course outlines, extracts text (PyPDF2 for PDFs, python-docx for Word files), and asks the LLM for a breakdown `{component, weight, type}` plus a proposed mapping from components to Moodle assignments. Weights must sum to roughly 100%. Nothing is used for ranking until the user confirms it in the CLI.
+Once per semester (`python -m pingme grades import`), finds outline files on each course page (names containing outline, syllabus, or course information; the user picks when there are several), extracts text (pypdf for PDFs, python-docx for Word files), and asks the LLM for the components `{name, weight, type, count}` plus which component each Moodle assignment belongs to. Per-assignment shares are computed in code, so "Assignments (4) — 20%" always gives 5% each. Components must sum to between 95% and 105%; otherwise the user must edit before saving. Nothing is used for ranking until the user confirms it, and re-importing replaces that course's rows for the semester.
 
 ### Delivery Module
 
@@ -180,7 +182,8 @@ Current state of every assignment, announcement, email, and calendar event.
 | `id` | INTEGER PRIMARY KEY | Auto-increment |
 | `source` | TEXT NOT NULL | `moodle`, `moodle_ics`, or `gmail` |
 | `item_type` | TEXT NOT NULL | `assignment`, `announcement`, `email`, `calendar_event` |
-| `item_id` | TEXT NOT NULL | Source-specific unique ID (Gmail message ID for emails) |
+| `item_id` | TEXT NOT NULL | Source-specific unique ID (`assign:<cmid>`, `.ics` UID, email `Message-ID`) |
+| `link_key` | TEXT | Moodle event id, shared by a `moodle` row and its `moodle_ics` twin |
 | `course` | TEXT | Course name; set for emails when the sender is a course teacher |
 | `title` | TEXT NOT NULL | Assignment name, email subject, event title |
 | `body` | TEXT | Full body or preview |
@@ -218,6 +221,10 @@ Teachers per course, scraped from Moodle. Used to build the Outlook rule's sende
 | `name` | TEXT NOT NULL | Teacher's display name |
 | `email` | TEXT | Teacher's email address, when shown |
 | `in_rule_list` | INTEGER | 1 if included in the last printed sender list |
+| `first_seen_at` | TEXT NOT NULL | When the teacher first appeared |
+| `warned_at` | TEXT | When the new-teacher notification was sent |
+
+Unique on `(course, name)`.
 
 ### `sender_allowlist`
 
@@ -278,6 +285,10 @@ Session state per source.
 | `last_success_at` | TEXT | Last successful scrape |
 | `expired_at` | TEXT | When the session was found expired |
 | `notified_at` | TEXT | When the user was emailed about it |
+| `last_attempt_at` | TEXT | Last ingestion attempt |
+| `consecutive_failures` | INTEGER | Non-auth errors in a row; 3 marks the source `failing` |
+| `last_error` | TEXT | Last user-readable error (never contains secrets) |
+| `cursor` | TEXT | Gmail position, `UIDVALIDITY:last UID` |
 
 ### `scrape_log`
 
@@ -299,14 +310,14 @@ A `scraped_items_fts` FTS5 index over `title`, `body`, and `course` backs the ch
 
 ## Scheduling & Orchestration
 
-PingMe uses **APScheduler** in the same Python process as the scraping engine, with its job store persisted to SQLite. All times use the `America/Halifax` timezone, so daylight time is handled automatically.
+PingMe uses **APScheduler 3.x** in the same Python process as the scraping engine. Jobs are defined in code with no persistent job store; each uses `coalesce`, `max_instances=1`, and a 3-hour misfire grace, so a brief missed while the machine slept still sends once. All times use the `America/Halifax` timezone, so daylight time is handled automatically.
 
 ### Scheduled jobs
 
 | Job | Schedule | What it does |
 | --- | --- | --- |
 | ICS refresh | Every scrape interval | Downloads the Moodle calendar feed (no login) |
-| Moodle scrape | Every scrape interval (configurable; default set during planning) | Scrapes courses, assignments, announcements, teachers |
+| Moodle scrape | Every scrape interval (default 3 h, configurable) | Scrapes courses, assignments, announcements, teachers |
 | Gmail fetch | Every scrape interval | Reads new redirected mail from the PingMe Gmail |
 | Daily briefing | 7:00 AM | Builds and delivers the morning brief |
 | Weekly briefing | Sunday 7:00 PM | Builds and delivers the weekly brief |
@@ -328,8 +339,9 @@ Each briefing job:
 1. APScheduler triggers the job.
 2. The brief builder reads items in the window and `item_changes` since the last delivered brief of the same type.
 3. It adds ranking, crunch warnings, and stale-source notes from `source_status`.
-4. The LLM writes the summary; the delivery module sends the email.
-5. The briefing is saved with `delivered_at`.
+4. If the last ingestion is older than 1 hour, a bounded ingestion (5-minute budget) runs first.
+5. The LLM writes the summary; the delivery module sends the email, retrying 3 times about 5 minutes apart.
+6. The briefing is saved; `delivered_at` is set only when sending succeeded.
 
 ### Error handling
 
@@ -340,50 +352,46 @@ Each briefing job:
 ## Project Structure
 
 ```
+pyproject.toml               # Package metadata and dependencies (pip install -e .)
+.env.example                 # Secrets template; copy to .env (git-ignored)
+config.example.yaml          # Optional settings; copy to config.yaml (git-ignored)
 pingme/
-├── main.py                  # Entry point — starts APScheduler
-├── cli.py                   # relogin, senders, import-grades, allowlist, chat commands
-├── config.py                # Loads .env and app-wide settings
-├── requirements.txt         # Python dependencies
-├── .env                     # Credentials (git-ignored)
-├── scraper/
-│   ├── engine.py            # Playwright engine
-│   ├── session.py           # Moodle session validity, expiry notification, re-login
-│   ├── moodle_parser.py     # Moodle scraping (data requests + selectors)
-│   ├── gmail_reader.py      # Reads redirected UPEI mail from the PingMe Gmail
-│   ├── sender_list.py       # Builds the Outlook rule sender list, new-teacher warnings
-│   ├── ics_reader.py        # Moodle calendar feed reader
-│   ├── outline_parser.py    # PDF/DOCX text extraction for grade weights
-│   └── selectors.yaml       # CSS selectors for Moodle pages
+├── __main__.py              # python -m pingme
+├── cli.py                   # run, ingest, brief, relogin, senders, allowlist, grades, chat
+├── config.py                # .env secrets + config.yaml settings
+├── clock.py                 # UTC storage, America/Halifax display, injectable clock
+├── logging_setup.py         # Logs with every secret masked
+├── ingest.py                # One ingestion cycle, sources isolated
+├── sender_list.py           # Outlook rule sender list, email tagging, new-teacher warnings
 ├── storage/
-│   ├── database.py          # SQLite connection and table setup
-│   ├── models.py            # ScrapedItem, ItemChange, Briefing dataclasses
+│   ├── schema.py            # Tables, FTS5 index, PRAGMA user_version migrations
+│   ├── database.py          # Connections and shared queries
+│   ├── models.py            # ScrapedItem, ItemChange, Briefing, ... dataclasses
 │   └── change_detector.py   # New / modified / removed + history
+├── sources/
+│   ├── errors.py            # SourceError, AuthError, SessionExpiredError, ParseError
+│   ├── ics_reader.py        # Moodle calendar feed
+│   ├── gmail_reader.py      # Redirected mail over IMAP
+│   ├── browser.py           # Playwright with the saved session; interactive re-login
+│   ├── session.py           # Source status lifecycle and Moodle session manager
+│   ├── moodle_parser.py     # AJAX calls + page parsing
+│   ├── outline_fetcher.py   # Outline discovery, download, PDF/DOCX text
+│   └── selectors.yaml       # CSS selectors for Moodle pages
 ├── intelligence/
-│   ├── brief_builder.py     # Windows, ranking, crunch warnings, LLM summary
-│   ├── grade_weights.py     # Extraction, assignment mapping, confirmation
-│   ├── chat_agent.py        # Tool-calling chat
+│   ├── llm.py               # Claude API wrapper (JSON-schema output, chat turns)
+│   ├── ranking.py           # Source merging, ranking, crunch detection
+│   ├── brief_builder.py     # Daily and weekly briefs
+│   ├── grade_weights.py     # Extraction, per-assignment shares, confirmation
 │   ├── tools.py             # Structured query tools for chat
-│   └── prompts/
-│       ├── daily_brief.txt
-│       ├── weekly_brief.txt
-│       └── grade_extract.txt
+│   ├── chat_agent.py        # Tool-calling chat loop
+│   └── prompts/             # daily_brief.md, weekly_brief.md, grade_extract.md, chat_system.md
 ├── delivery/
-│   ├── email_sender.py      # SMTP/Gmail send logic
-│   ├── templates/
-│   │   ├── daily.html
-│   │   ├── weekly.html
-│   │   ├── session_expired.html
-│   │   └── new_teacher.html
-│   └── push.py              # Web Push notification logic (v2)
-├── scheduler/
-│   └── jobs.py              # APScheduler job definitions
-├── api/                     # (v2) FastAPI routes
-├── frontend/                # (v2) React PWA
-└── data/
-    ├── pingme.db            # SQLite database (git-ignored)
-    ├── browser_state/       # Saved Moodle session (git-ignored)
-    └── outlines/            # Downloaded course outline files
+│   ├── email_sender.py      # SMTP/Gmail send with retries
+│   └── templates/           # daily.html, weekly.html, session_expired.html, new_teacher.html
+└── scheduler/
+    └── jobs.py              # APScheduler job definitions
+tests/                       # pytest suite; never contacts UPEI, Gmail, or Claude
+data/                        # git-ignored: pingme.db, browser_state/, outlines/, pingme.log
 ```
 
 ## Security & Credentials
@@ -420,13 +428,13 @@ Redirecting university mail to an external Gmail is technically allowed at UPEI 
 
 ### v1 — Local machine or Raspberry Pi
 
-1. Clone the repo and install dependencies: `pip install -r requirements.txt` and `playwright install chromium`.
+1. Clone the repo and install: `pip install -e .` and `playwright install chromium`.
 2. Create the PingMe Gmail (with 2-step verification and an app password) and the `.env` file.
 3. Run `python -m pingme relogin` once to create the saved Moodle session.
 4. Run `python -m pingme senders` and create the UPEI Outlook rule: From any listed address → Redirect to the PingMe Gmail.
-5. Run `python main.py` to start the scheduler, or install it as a systemd service.
+5. Run `python -m pingme run` to start the scheduler, or install it as a systemd service (see the README).
 
-**Re-login on a headless host (open question).** A Raspberry Pi or VM has no screen for the visible-browser re-login. Options to decide during planning: run `relogin` on your laptop and copy the saved session to the Pi, or use remote display (VNC) on the Pi.
+**Re-login on a headless host.** A Raspberry Pi or VM has no screen for the visible-browser re-login. Run `python -m pingme relogin --output moodle.json` on a laptop and copy the file to the Pi's `data/browser_state/moodle.json`. PingMe notices the newer file and resumes Moodle at the next cycle.
 
 ### v2 — VPS deployment
 
@@ -460,6 +468,7 @@ class ScrapedItem:
     due_date: str | None   # ISO 8601 datetime with timezone
     status: str | None     # 'pending', 'submitted', 'graded' (None for emails)
     metadata: dict         # source-specific extras (not compared for changes)
+    link_key: str | None   # Moodle event id shared by moodle and moodle_ics rows
 ```
 
 ### Storage → Intelligence
@@ -495,8 +504,11 @@ class Briefing:
     crunch_warnings: list[str]    # clustered heavy days ahead
     announcements: list[BriefingItem]
     email_highlights: list[BriefingItem]  # relevant senders, tagged by course
+    events: list[BriefingItem]    # calendar events (weekly)
     stale_sources: list[str]      # e.g. "Moodle stale since 2:00 AM"
-    summary: str                  # one-paragraph overview
+    warnings: list[str]           # new teacher addresses, first-run notes
+    summary: str                  # one-paragraph overview, or "AI summary unavailable."
+    summary_available: bool
 ```
 
 ### v2 REST endpoints
