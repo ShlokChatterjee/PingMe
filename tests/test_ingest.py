@@ -178,3 +178,52 @@ def test_budget_skips_remaining_sources(db, settings, clock):
     result = make(db, settings, clock).run(deadline=time.monotonic() - 1)
     assert all(r.skipped for r in result.results)
     assert db.last_ingestion_at() is None
+
+
+def test_failed_expiry_notice_is_retried_while_skipping(db, settings, clock):
+    class FlakyNotices(Notices):
+        fail = True
+
+        def session_expired(self, status):
+            if self.fail:
+                raise OSError("smtp down")
+            super().session_expired(status)
+
+    def expired(now):
+        raise SessionExpiredError("redirected to a login page")
+
+    notices = FlakyNotices()
+    make(db, settings, clock, moodle=expired, notices=notices).run()
+    assert db.get_source_status("moodle").notified_at is None
+
+    notices.fail = False
+    clock.advance(hours=3)
+    second = make(db, settings, clock, moodle=expired, notices=notices).run()
+    assert second.by_source("moodle").skipped
+    assert len(notices.expired) == 1
+    assert db.get_source_status("moodle").notified_at is not None
+
+    clock.advance(hours=3)
+    make(db, settings, clock, moodle=expired, notices=notices).run()
+    assert len(notices.expired) == 1  # still once per expiry
+
+
+def test_overlapping_runs_do_not_ingest_twice(db, settings, clock):
+    import threading
+
+    started, release = threading.Event(), threading.Event()
+
+    def slow_ics():
+        started.set()
+        release.wait(5)
+        return ics_items()
+
+    ingestor = make(db, settings, clock, ics=slow_ics)
+    worker = threading.Thread(target=ingestor.run)
+    worker.start()
+    assert started.wait(5)
+    busy = ingestor.run(deadline=time.monotonic() + 0.05)
+    release.set()
+    worker.join(5)
+    assert all(r.skipped == "another ingestion was still running" for r in busy.results)
+    assert db.get_source_status("gmail").cursor == "7:10"

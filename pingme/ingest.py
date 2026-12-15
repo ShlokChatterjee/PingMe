@@ -7,6 +7,7 @@ Each source is isolated: a failure is logged to `scrape_log`, updates
 from __future__ import annotations
 
 import logging
+import threading
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -108,9 +109,28 @@ class Ingestor:
         self.moodle = MoodleSessionManager(
             db, clock, notify=notifier.session_expired if notifier else None
         )
+        # The interval job and a brief's pre-brief ingestion run on scheduler threads;
+        # two cycles at once would race on the Gmail cursor and on inserts.
+        self._lock = threading.Lock()
 
     def run(self, deadline: float | None = None) -> IngestResult:
-        """Run every source once. `deadline` is a time.monotonic() budget limit."""
+        """Run every source once. `deadline` is a time.monotonic() budget limit.
+
+        Only one cycle runs at a time; a caller with a deadline waits at most until
+        the deadline for a running cycle to finish, then skips.
+        """
+        timeout = -1 if deadline is None else max(0.0, deadline - time.monotonic())
+        if not self._lock.acquire(timeout=timeout):
+            busy = "another ingestion was still running"
+            return IngestResult(
+                [SourceResult(s, skipped=busy) for s in ("moodle_ics", "gmail", "moodle")]
+            )
+        try:
+            return self._run_all(deadline)
+        finally:
+            self._lock.release()
+
+    def _run_all(self, deadline: float | None) -> IngestResult:
         result = IngestResult()
         for source, step in (
             ("moodle_ics", self._ingest_ics),
@@ -186,6 +206,9 @@ class Ingestor:
     def _ingest_moodle(self, outcome: SourceResult) -> None:
         status = self.moodle.status()
         if status.state == "expired" and not self._session_refreshed(status):
+            if status.notified_at is None:
+                # The expiry email has not gone out yet (sending failed): try again.
+                self.moodle.record_expired(status.last_error or "session expired")
             outcome.skipped = "session expired; run `python -m pingme relogin`"
             return
         scrape = self.moodle_scraper(self.clock.now())
