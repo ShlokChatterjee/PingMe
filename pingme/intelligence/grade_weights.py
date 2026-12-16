@@ -8,6 +8,7 @@ and maps assignments to them; per-assignment shares are computed here, so
 from __future__ import annotations
 
 import logging
+import re
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -15,11 +16,14 @@ from datetime import datetime
 from pingme.clock import Clock, iso, to_local
 from pingme.intelligence.llm import LLMClient, LLMError, load_prompt
 from pingme.storage.database import Database
-from pingme.storage.models import StoredItem
+from pingme.storage.models import StoredItem, Teacher
 
 log = logging.getLogger(__name__)
 
 MIN_TOTAL, MAX_TOTAL = 0.95, 1.05
+
+CONTACT_ROLES = ["instructor", "teaching_assistant", "lab_instructor", "coordinator", "other"]
+EMAIL_RE = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")
 
 SCHEMA = {
     "type": "object",
@@ -53,8 +57,24 @@ SCHEMA = {
                 "additionalProperties": False,
             },
         },
+        "contacts": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "properties": {
+                    "name": {"type": "string"},
+                    "email": {"anyOf": [{"type": "string"}, {"type": "null"}]},
+                    "role": {
+                        "type": "string",
+                        "enum": CONTACT_ROLES,
+                    },
+                },
+                "required": ["name", "email", "role"],
+                "additionalProperties": False,
+            },
+        },
     },
-    "required": ["components", "mapping"],
+    "required": ["components", "mapping", "contacts"],
     "additionalProperties": False,
 }
 
@@ -78,6 +98,10 @@ class Proposal:
     # scraped_items.id -> (component name, share of the final grade)
     assignments: dict[int, tuple[str, float]] = field(default_factory=dict)
     titles: dict[int, str] = field(default_factory=dict)
+    # Instructors and TAs named in the outline (emails checked against its text).
+    contacts: list[Teacher] = field(default_factory=list)
+    # Addresses the model gave that do not appear in the outline; never saved.
+    dropped_emails: list[str] = field(default_factory=list)
 
     @property
     def total(self) -> float:
@@ -112,8 +136,28 @@ def current_semester(now: datetime, tz: str = "America/Halifax") -> str:
     return f"{local.year}-{season}"
 
 
-def _build_proposal(course: str, data: dict, assignments: list[StoredItem]) -> Proposal:
+def _contacts(course: str, data: dict, outline_text: str, proposal: Proposal) -> None:
+    """Keep each contact; keep its email only if it is written in the outline."""
+    in_outline = {m.lower() for m in EMAIL_RE.findall(outline_text)}
+    seen: set[str] = set()
+    for entry in data.get("contacts") or []:
+        name = re.sub(r"\s+", " ", str(entry.get("name") or "")).strip()
+        if not name or name.lower() in seen:
+            continue
+        seen.add(name.lower())
+        email = str(entry.get("email") or "").strip().lower() or None
+        if email and email not in in_outline:
+            proposal.dropped_emails.append(email)
+            email = None
+        role = entry.get("role") if entry.get("role") in CONTACT_ROLES else "other"
+        proposal.contacts.append(Teacher(course, name, email, role=role, source="outline"))
+
+
+def _build_proposal(
+    course: str, data: dict, assignments: list[StoredItem], outline_text: str = ""
+) -> Proposal:
     proposal = Proposal(course=course, titles={a.id: a.title for a in assignments})
+    _contacts(course, data, outline_text, proposal)
     for comp in data["components"]:
         weight = float(comp["weight_percent"]) / 100.0
         if weight < 0 or weight > 1:
@@ -155,7 +199,7 @@ def propose_weights(
                 schema=SCHEMA,
                 effort="medium",
             )
-            return _build_proposal(course, data, assignments)
+            return _build_proposal(course, data, assignments, outline_text)
         except (LLMError, ValueError, KeyError, TypeError) as exc:
             last_error = exc
             log.warning("grade extraction attempt %d for %s failed: %s", attempt + 1, course, exc)
@@ -219,7 +263,22 @@ def format_proposal(proposal: Proposal) -> str:
         lines.append("  Not mapped (ranked by urgency only): " + ", ".join(sorted(unmapped)))
     if proposal.problem:
         lines.append(f"  Problem: {proposal.problem}")
+    lines.extend(format_contacts(proposal))
     return "\n".join(lines)
+
+
+def format_contacts(proposal: Proposal) -> list[str]:
+    lines = []
+    if proposal.contacts:
+        lines.append("  Contacts from the outline:")
+        for c in proposal.contacts:
+            role = (c.role or "other").replace("_", " ")
+            lines.append(f"    {c.name} <{c.email or 'no email in outline'}> ({role})")
+    if proposal.dropped_emails:
+        lines.append(
+            "  Ignored (not written in the outline): " + ", ".join(proposal.dropped_emails)
+        )
+    return lines
 
 
 # -- interactive confirmation ------------------------------------------------

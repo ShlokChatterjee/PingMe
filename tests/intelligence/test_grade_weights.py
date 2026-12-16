@@ -8,6 +8,7 @@ from pingme.intelligence.grade_weights import (
     choose_file,
     confirm_proposal,
     current_semester,
+    format_proposal,
     propose_weights,
     save_weights,
     stored_weights,
@@ -176,3 +177,41 @@ def test_outline_candidates_and_text(tmp_path):
     outline = tmp_path / "outline.txt"
     outline.write_text("Assignments (4) - 20%\nFinal exam - 50%", encoding="utf-8")
     assert "Final exam" in extract_text(outline)
+
+
+OUTLINE = (
+    "CS 2910 Data Structures. Instructor: Dr. Ada Lovelace (ALovelace@upei.ca), office "
+    "Cass 101. TA: Sam Helper, shelper@upei.ca. Assignments (4) 20%, Midterm 30%, Final 50%."
+)
+
+
+def test_contacts_keep_only_emails_written_in_the_outline():
+    reply = dict(
+        GOOD,
+        contacts=[
+            {"name": "Dr. Ada Lovelace", "email": "alovelace@upei.ca", "role": "instructor"},
+            {"name": "Sam Helper", "email": "shelper@upei.ca", "role": "teaching_assistant"},
+            {"name": "Guessed Person", "email": "gperson@upei.ca", "role": "other"},
+            {"name": "No Address", "email": None, "role": "lab_instructor"},
+        ],
+    )
+    proposal = propose_weights(
+        FakeLLM(json_replies=[reply]), MODEL, "CS 2910", OUTLINE, assignments()
+    )
+    by_name = {c.name: c for c in proposal.contacts}
+    assert by_name["Dr. Ada Lovelace"].email == "alovelace@upei.ca"  # case-insensitive match
+    assert by_name["Sam Helper"].role == "teaching_assistant"
+    assert by_name["Guessed Person"].email is None  # not in the outline: dropped
+    assert by_name["No Address"].email is None
+    assert proposal.dropped_emails == ["gperson@upei.ca"]
+    assert all(c.source == "outline" and c.course == "CS 2910" for c in proposal.contacts)
+    text = format_proposal(proposal)
+    assert "Sam Helper <shelper@upei.ca> (teaching assistant)" in text
+    assert "Ignored (not written in the outline): gperson@upei.ca" in text
+
+
+def test_reply_without_contacts_still_parses():
+    proposal = propose_weights(
+        FakeLLM(json_replies=[GOOD]), MODEL, "CS 2910", OUTLINE, assignments()
+    )
+    assert proposal.contacts == [] and proposal.problem is None
