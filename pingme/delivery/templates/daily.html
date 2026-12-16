@@ -1,0 +1,35 @@
+{% extends "_base.html" %}
+{% import "_brief_macros.html" as m %}
+{% block heading %}Daily brief{% endblock %}
+{% block content %}
+{{ m.summary_block(brief) }}
+{{ m.alert_list(brief.stale_sources, "#fef2f2") }}
+{{ m.alert_list(brief.crunch_warnings, "#fffbeb") }}
+
+{% if brief.urgent %}
+{{ m.section("Due within 24 hours") }}
+{{ m.item_rows(brief.urgent) }}
+{% endif %}
+
+{{ m.section("Due today and tomorrow") }}
+{% if brief.upcoming %}{{ m.item_rows(brief.upcoming) }}
+{% else %}<p style="margin:0;color:#71717a;">Nothing is due today or tomorrow.</p>{% endif %}
+
+{{ m.changes_block(brief, "daily") }}
+
+{{ m.section("Emails") }}
+{% if brief.email_highlights %}
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border-collapse:collapse;">
+{% for e in brief.email_highlights %}
+<tr><td style="padding:8px 0;border-bottom:1px solid #f4f4f5;">
+  <div style="font-size:12px;color:#2563eb;font-weight:600;">{{ e.course }}</div>
+  <div style="font-weight:600;">{{ e.title }}</div>
+  <div style="font-size:13px;color:#52525b;">from {{ e.sender }}</div>
+  {% if e.detail %}<div style="font-size:14px;margin-top:2px;">{{ e.detail }}</div>{% endif %}
+</td></tr>
+{% endfor %}
+</table>
+{% else %}<p style="margin:0;color:#71717a;">No new emails from your professors or allowlisted senders.</p>{% endif %}
+
+{{ m.notes_block(brief) }}
+{% endblock %}

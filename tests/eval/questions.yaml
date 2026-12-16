@@ -1,0 +1,35 @@
+# Hand-written chat evaluation (Success Criteria: at least 90% correct).
+# Run manually against live data: `python -m pingme chat`, ask each question, and
+# mark it correct when the answer matches `expected` and cites the right items.
+# Fill in `expected` from Moodle at the start of each semester.
+
+- question: What's due this week?
+  expected: Every open assignment due Monday to Sunday of the current week, with due times.
+  tools: [assignments]
+- question: What's due tomorrow?
+  expected: Open assignments due tomorrow (local time).
+  tools: [assignments]
+- question: Which week this month is the heaviest?
+  expected: The week with the most combined confirmed weight (count breaks ties).
+  tools: [workload]
+- question: Did any deadlines move in the last week?
+  expected: Each moved deadline with "moved from X to Y".
+  tools: [changes]
+- question: What did my MATH 2920 professor email about recently?
+  expected: Recent emails tagged MATH 2920, summarized.
+  tools: [emails]
+- question: When is A3 due?
+  expected: The current due date of A3 for its course.
+  tools: [search, assignments]
+- question: Do I have anything due on the weekend?
+  expected: Open items due Saturday or Sunday this week.
+  tools: [assignments]
+- question: How much is the next CS assignment worth?
+  expected: Its confirmed weight, or that the weight is unconfirmed.
+  tools: [assignments]
+- question: Was anything removed from Moodle recently?
+  expected: Removed items in the last 7 days, or none.
+  tools: [changes]
+- question: What's on my calendar next week besides assignments?
+  expected: Calendar events in next week's range.
+  tools: [assignments]

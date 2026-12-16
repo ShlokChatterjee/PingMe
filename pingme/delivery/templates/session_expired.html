@@ -1,0 +1,9 @@
+{% extends "_base.html" %}
+{% block heading %}Moodle needs you to log in again{% endblock %}
+{% block content %}
+<p>Your saved Moodle session expired{% if expired_at %} at {{ expired_at }}{% endif %}. PingMe has stopped reading Moodle; your briefs keep going with the Moodle calendar feed and your email.</p>
+<p>On a computer with a screen, run:</p>
+<pre style="background:#f4f4f5;border-radius:6px;padding:10px 14px;font-size:14px;">{{ command }}</pre>
+<p>A browser window opens. Log in and approve the Microsoft MFA prompt; the window closes by itself and Moodle scraping resumes at the next cycle.</p>
+{% if copy_hint %}<p style="font-size:14px;color:#52525b;">{{ copy_hint }}</p>{% endif %}
+{% endblock %}

@@ -1,0 +1,4 @@
+[{"error": false, "data": {"courses": [
+  {"id": 101, "fullname": "Data Structures", "shortname": "CS 2910", "viewurl": "https://moodle.example.edu/course/view.php?id=101"},
+  {"id": 202, "fullname": "Linear Algebra II", "shortname": "MATH 2920", "viewurl": "https://moodle.example.edu/course/view.php?id=202"}
+], "nextoffset": 2}}]

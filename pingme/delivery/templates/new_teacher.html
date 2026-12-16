@@ -1,0 +1,9 @@
+{% extends "_base.html" %}
+{% block heading %}New sender for your Outlook rule{% endblock %}
+{% block content %}
+<p>Moodle lists people whose email is not in the Outlook redirect rule yet. Their mail will not reach PingMe until you add them:</p>
+<ul>
+{% for t in teachers %}<li><strong>{{ t.name }}</strong> &lt;{{ t.email }}&gt; ({{ t.course }})</li>{% endfor %}
+</ul>
+<p>Run <code>python -m pingme senders</code> and paste the list into the rule.</p>
+{% endblock %}
