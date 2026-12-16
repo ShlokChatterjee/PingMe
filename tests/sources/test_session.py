@@ -145,3 +145,18 @@ def test_is_dashboard_url():
     assert is_dashboard_url(f"{BASE}/my", BASE)
     assert not is_dashboard_url(f"{BASE}/login/index.php", BASE)
     assert not is_dashboard_url("https://evil.example.com/my/", BASE)
+
+
+def test_looks_logged_in_accepts_any_moodle_page_with_logout_link():
+    from pingme.sources.session import describe_url, looks_logged_in
+
+    base = "https://moodle.upei.ca"
+    assert looks_logged_in("https://moodle.upei.ca/my/courses.php", base, True)
+    assert looks_logged_in("https://moodle.upei.ca/my/", base, False)
+    assert not looks_logged_in("https://moodle.upei.ca/my/courses.php", base, False)
+    assert not looks_logged_in("https://moodle.upei.ca/login/index.php", base, True)
+    assert not looks_logged_in("https://login.microsoftonline.com/x", base, True)
+    assert not looks_logged_in("https://other.upei.ca/my/", base, True)
+    assert describe_url("https://login.microsoftonline.com/a/b?code=SECRET") == (
+        "https://login.microsoftonline.com/a/b"
+    )

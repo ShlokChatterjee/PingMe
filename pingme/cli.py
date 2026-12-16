@@ -118,7 +118,12 @@ def cmd_relogin(app: App, args: argparse.Namespace) -> int:
         if args.output:
             print("Copy it to the PingMe host's browser_state path (see README).")
         return 0
-    print("Login did not finish within 5 minutes. Run the command again.", file=sys.stderr)
+    print(
+        "No logged-in Moodle page was seen (5 minute limit, or the window was closed).\n"
+        f"PingMe expects Moodle at {app.settings.moodle_base_url}. If you logged in at a "
+        "different address (see the last pages above), set moodle.base_url in config.yaml.",
+        file=sys.stderr,
+    )
     return 1
 
 

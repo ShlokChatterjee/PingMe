@@ -51,6 +51,26 @@ def is_dashboard_url(url: str, base_url: str) -> bool:
     return not is_login_url(url) and parsed.path.rstrip("/").endswith("/my")
 
 
+def looks_logged_in(url: str, base_url: str, has_logout_link: bool) -> bool:
+    """A page on the Moodle host that is not a login page and offers a logout link.
+
+    The dashboard path alone is not enough: after login Moodle may land on
+    /my/courses.php or the site home instead of /my/.
+    """
+    parsed, base = urlparse(url), urlparse(base_url)
+    if (parsed.hostname or "").lower() != (base.hostname or "").lower():
+        return False
+    if is_login_url(url):
+        return False
+    return has_logout_link or is_dashboard_url(url, base_url)
+
+
+def describe_url(url: str) -> str:
+    """Host and path only: query strings can carry login tokens."""
+    parsed = urlparse(url)
+    return f"{parsed.scheme}://{parsed.hostname or ''}{parsed.path}"
+
+
 class SourceTracker:
     """Records per-source success and failure in `source_status`."""
 
