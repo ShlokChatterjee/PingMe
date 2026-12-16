@@ -150,11 +150,11 @@ def test_is_dashboard_url():
 def test_looks_logged_in_accepts_any_moodle_page_with_logout_link():
     from pingme.sources.session import describe_url, looks_logged_in
 
-    base = "https://moodle.upei.ca"
-    assert looks_logged_in("https://moodle.upei.ca/my/courses.php", base, True)
-    assert looks_logged_in("https://moodle.upei.ca/my/", base, False)
-    assert not looks_logged_in("https://moodle.upei.ca/my/courses.php", base, False)
-    assert not looks_logged_in("https://moodle.upei.ca/login/index.php", base, True)
+    base = "https://moodle31.upei.ca"
+    assert looks_logged_in("https://moodle31.upei.ca/my/courses.php", base, True)
+    assert looks_logged_in("https://moodle31.upei.ca/my/", base, False)
+    assert not looks_logged_in("https://moodle31.upei.ca/my/courses.php", base, False)
+    assert not looks_logged_in("https://moodle31.upei.ca/login/index.php", base, True)
     assert not looks_logged_in("https://login.microsoftonline.com/x", base, True)
     assert not looks_logged_in("https://other.upei.ca/my/", base, True)
     assert describe_url("https://login.microsoftonline.com/a/b?code=SECRET") == (

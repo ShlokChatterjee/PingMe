@@ -4,7 +4,7 @@
 timezone: America/Halifax
 
 moodle:
-  base_url: https://moodle.upei.ca
+  base_url: https://moodle31.upei.ca
 
 ingestion:
   interval_hours: 3
