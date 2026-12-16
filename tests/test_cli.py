@@ -108,3 +108,8 @@ def test_ingest_requires_feed_and_gmail_settings(cli_env, capsys):
     assert main(["ingest", "--once"]) == 2
     err = capsys.readouterr().err
     assert "MOODLE_ICS_URL" in err and "GMAIL_APP_PASSWORD" in err
+
+
+def test_capture_without_session_says_to_relogin(cli_env, capsys):
+    assert main(["capture"]) == 1
+    assert "relogin" in capsys.readouterr().err
