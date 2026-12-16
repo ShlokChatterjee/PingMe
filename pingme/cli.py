@@ -210,10 +210,14 @@ def cmd_grades(app: App, args: argparse.Namespace) -> int:
 
 def run_grade_import(app: App, args: argparse.Namespace, llm, ask=input, say=print) -> int:
     from pingme.intelligence import grade_weights as gw
+    from pingme.sender_list import store_outline_contacts
     from pingme.sources import outline_fetcher as of
 
-    assignments = app.db.items(source="moodle", item_type="assignment")
-    courses = sorted({a.course for a in assignments if a.course})
+    moodle_items = app.db.items(source="moodle")
+    assignments = [i for i in moodle_items if i.item_type == "assignment"]
+    # Every course with Moodle data: outlines also give teacher emails, which
+    # matter even for courses with no Moodle assignments to weight.
+    courses = sorted({i.course for i in moodle_items if i.course})
     if args.course:
         courses = [c for c in courses if c.lower() == args.course.lower()] or [args.course]
     if not courses:
@@ -222,6 +226,7 @@ def run_grade_import(app: App, args: argparse.Namespace, llm, ask=input, say=pri
     semester = gw.current_semester(app.clock.now(), app.settings.timezone)
     browser = None
     saved = 0
+    contacts_saved = 0
     try:
         for course in courses:
             course_items = [a for a in assignments if a.course == course]
@@ -230,9 +235,9 @@ def run_grade_import(app: App, args: argparse.Namespace, llm, ask=input, say=pri
             else:
                 course_id = next(
                     (
-                        a.metadata.get("course_id")
-                        for a in course_items
-                        if a.metadata.get("course_id")
+                        i.metadata.get("course_id")
+                        for i in moodle_items
+                        if i.course == course and i.metadata.get("course_id")
                     ),
                     None,
                 )
@@ -274,6 +279,19 @@ def run_grade_import(app: App, args: argparse.Namespace, llm, ask=input, say=pri
             except gw.GradeImportError as exc:
                 say(str(exc))
                 continue
+            if proposal.contacts:
+                new = store_outline_contacts(app.db, course, proposal.contacts, app.clock)
+                contacts_saved += len(new)
+                count = len(proposal.contacts)
+                say(f"{course}: {count} contact(s) read, {len(new)} new or updated.")
+                for line in gw.format_contacts(proposal):
+                    say(line)
+            if not proposal.components:
+                say(f"{course}: no grade breakdown in this file; weights skipped.")
+                continue
+            if not course_items:
+                say(f"{course}: no Moodle assignments to weight; breakdown not saved.")
+                continue
             if gw.confirm_proposal(proposal, ask, say):
                 gw.save_weights(app.db, proposal, semester, app.clock)
                 saved += 1
@@ -282,6 +300,11 @@ def run_grade_import(app: App, args: argparse.Namespace, llm, ask=input, say=pri
         if browser is not None:
             browser.close()
     say(f"\nDone: {saved} course(s) saved.")
+    if contacts_saved:
+        say(
+            f"{contacts_saved} new or changed teacher address(es). Run `python -m pingme senders` "
+            "and update your Outlook rule."
+        )
     return 0
 
 

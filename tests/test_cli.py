@@ -113,3 +113,50 @@ def test_ingest_requires_feed_and_gmail_settings(cli_env, capsys):
 def test_capture_without_session_says_to_relogin(cli_env, capsys):
     assert main(["capture"]) == 1
     assert "relogin" in capsys.readouterr().err
+
+
+def test_grade_import_saves_contacts_for_course_without_assignments(cli_env, clock):
+    import argparse
+
+    from pingme.cli import App, run_grade_import
+    from pingme.clock import iso
+    from pingme.config import Settings
+    from pingme.sender_list import build_sender_list
+    from pingme.storage.database import Database
+    from tests.fakes import FakeLLM
+
+    db = Database(cli_env / "t.db")
+    db.initialise()
+    now = iso(clock.now())
+    with db.connect() as conn:
+        conn.execute(
+            "INSERT INTO scraped_items (source, item_type, item_id, title, course, metadata, "
+            "first_seen_at, last_seen_at) VALUES ('moodle', 'announcement', 'discussion:1', "
+            "'Welcome', 'MATH 2910', '{\"course_id\": 202}', ?, ?)",
+            (now, now),
+        )
+    outline = cli_env / "outline.txt"
+    outline.write_text(
+        "Instructor: Grace Hopper, ghopper@upei.ca. Tests 40%, Final 60%.", encoding="utf-8"
+    )
+    llm = FakeLLM(
+        [
+            {
+                "components": [
+                    {"name": "Tests", "weight_percent": 40, "type": "exam", "count": 2},
+                    {"name": "Final", "weight_percent": 60, "type": "exam", "count": 0},
+                ],
+                "mapping": [],
+                "contacts": [
+                    {"name": "Grace Hopper", "email": "ghopper@upei.ca", "role": "instructor"}
+                ],
+            }
+        ]
+    )
+    app = App(settings=Settings(), db=db, clock=clock)
+    out = []
+    args = argparse.Namespace(course="MATH 2910", file=str(outline))
+    assert run_grade_import(app, args, llm, ask=lambda q: "c", say=out.append) == 0
+    assert build_sender_list(db).addresses == ["ghopper@upei.ca"]
+    assert any("no Moodle assignments to weight" in line for line in out)
+    assert any("pingme senders" in line for line in out)
