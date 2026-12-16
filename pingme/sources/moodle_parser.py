@@ -10,6 +10,7 @@ Course names are Moodle short names, which is also what the `.ics` feed uses.
 
 from __future__ import annotations
 
+import html as html_lib
 import json
 import logging
 import re
@@ -140,6 +141,17 @@ def parse_sesskey(html: str) -> str | None:
     return match.group(1) if match else None
 
 
+def clean_text(value: Any) -> str:
+    """Moodle web-service strings can arrive HTML-escaped twice ('&amp;amp;')."""
+    text = str(value or "")
+    for _ in range(3):
+        unescaped = html_lib.unescape(text)
+        if unescaped == text:
+            break
+        text = unescaped
+    return re.sub(r"\s+", " ", text).strip()
+
+
 def parse_enrolled_courses(data: Any) -> list[Course]:
     data = unwrap_ajax(data)
     courses = data.get("courses") if isinstance(data, dict) else None
@@ -148,8 +160,8 @@ def parse_enrolled_courses(data: Any) -> list[Course]:
     return [
         Course(
             id=int(c["id"]),
-            shortname=str(c.get("shortname") or c.get("fullname")).strip(),
-            fullname=str(c.get("fullname") or c.get("shortname")).strip(),
+            shortname=clean_text(c.get("shortname") or c.get("fullname")),
+            fullname=clean_text(c.get("fullname") or c.get("shortname")),
         )
         for c in courses
     ]
@@ -218,14 +230,82 @@ def _parse_due_text(text: str, fmt: str, tz: str) -> str | None:
     return iso(local)
 
 
+NOT_SUBMITTED_PHRASES = ("no submission", "not submitted", "draft", "no attempt")
+
+
+def _assignment_status(submission: str, grade: str, submitted_words: list[str]) -> str:
+    submission = submission.lower()
+    if grade and grade != "-":
+        return "graded"
+    # "Draft (not submitted)" contains "submitted" but still needs handing in.
+    if any(w in submission for w in NOT_SUBMITTED_PHRASES):
+        return "pending"
+    if any(w in submission for w in submitted_words):
+        return "submitted"
+    return "pending"
+
+
+def _parse_overview_rows(rows: list[Tag], course: str, sel: Selectors) -> list[ScrapedItem]:
+    """Moodle 5's course activity overview: every cell labels its field and value."""
+    submitted_words = [w.lower() for w in sel.get("assign_index.submitted_text")]
+    items: list[ScrapedItem] = []
+    for row in rows:
+        cmid = row.get(sel.get("assign_overview.cmid_attribute"))
+        if not cmid:
+            continue
+        cells: dict[str, Tag] = {}
+        for cell in row.select(sel.get("assign_overview.cell")):
+            cells[str(cell.get("data-mdl-overview-item", "")).lower()] = cell
+
+        def value(key: str, cells: dict[str, Tag] = cells) -> str:
+            cell = cells.get(key)
+            return str(cell.get("data-mdl-overview-value") or "").strip() if cell else ""
+
+        name_cell = cells.get("name")
+        link = name_cell.select_one("a[href]") if name_cell else None
+        # Titles carry decorative icons ("📤 Challenge 1"); keep from the first letter/digit.
+        title = re.sub(r"^[^\w(\[]+", "", clean_text(value("name") or _text(link)))
+        due = value("duedate")
+        grade_cell = cells.get("grade")
+        grade = _text(grade_cell) if grade_cell else ""
+        items.append(
+            ScrapedItem(
+                source=SOURCE,
+                item_type="assignment",
+                item_id=f"assign:{cmid}",
+                title=title,
+                course=course,
+                due_date=iso(datetime.fromtimestamp(int(due), tz=UTC)) if due.isdigit() else None,
+                status=_assignment_status(value("submissionstatus"), grade, submitted_words),
+                metadata={
+                    "url": link.get("href") if link else None,
+                    "modulename": "assign",
+                    "grade": grade or None,
+                },
+            )
+        )
+    return items
+
+
 def parse_assignment_index(
     html: str, course: str, tz: str = "America/Halifax", sel: Selectors | None = None
 ) -> list[ScrapedItem]:
-    """The course's assignment index: each assignment's due date and submission status."""
+    """The course's assignments with due date and submission status.
+
+    Reads Moodle 5's activity overview (where mod/assign/index.php now leads) and
+    falls back to the classic assignment index table.
+    """
     sel = sel or default_selectors()
     soup = BeautifulSoup(html, "html.parser")
+    overview_rows = soup.select(sel.get("assign_overview.row"))
+    if overview_rows:
+        return _parse_overview_rows(overview_rows, course, sel)
     tables = soup.select(sel.get("assign_index.table"))
     if not tables:
+        if soup.select(sel.get("assign_overview.overview_page")) and not soup.select(
+            sel.get("assign_overview.section")
+        ):
+            return []  # an activity overview with no Assignments section: none in the course
         if soup.select(sel.get("assign_index.empty_notice")):
             return []
         raise ParseError(SOURCE, "selector 'assign_index.table' matched nothing on the page")
@@ -242,14 +322,9 @@ def parse_assignment_index(
         cmid = _query_id(link.get("href", ""))
         if not cmid:
             continue
-        submission = _text(cells[sub_col]).lower() if len(cells) > sub_col else ""
+        submission = _text(cells[sub_col]) if len(cells) > sub_col else ""
         grade = _text(cells[grade_col]) if len(cells) > grade_col else ""
-        if grade and grade != "-":
-            status = "graded"
-        elif any(w in submission for w in submitted_words) and "no submission" not in submission:
-            status = "submitted"
-        else:
-            status = "pending"
+        status = _assignment_status(submission, grade, submitted_words)
         due_text = _text(cells[due_col]) if len(cells) > due_col else ""
         items.append(
             ScrapedItem(

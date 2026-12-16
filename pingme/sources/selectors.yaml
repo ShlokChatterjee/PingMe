@@ -10,6 +10,16 @@ course_page:
   news_forum_link: 'a[href*="/mod/forum/view.php"]'
   news_forum_text: 'Announcements'
 
+assign_overview:
+  # Moodle 5 sends mod/assign/index.php to the course activity overview
+  # (course/overview.php). Each row and cell labels its field in data attributes.
+  row: 'tr[data-mdl-overview-cmid]'
+  cmid_attribute: 'data-mdl-overview-cmid'
+  cell: '[data-mdl-overview-item]'
+  # Present on every overview page; the Assignments section only when the course has any.
+  overview_page: '[data-mdl-component="core/local/collapsable_section"]'
+  section: '#assign_overview'
+
 assign_index:
   table: 'table.generaltable'
   row: 'tbody tr'
