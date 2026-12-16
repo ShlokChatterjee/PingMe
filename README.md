@@ -111,7 +111,24 @@ python -m pingme ingest --once
 You should see a line per source, for example
 `moodle: 23 items, 23 new, 0 modified, 0 removed`.
 
-### 7. The Outlook redirect rule
+### 7. Grade weights and teacher emails (once per semester)
+
+```bash
+python -m pingme grades import
+```
+
+For each course, PingMe finds the outline on the course page and reads it. It
+proposes a grade breakdown with a weight for each Moodle assignment; confirm, edit,
+or skip each course. Only confirmed weights affect ranking; unconfirmed courses are
+ranked by due date. Use `--file outline.pdf --course "CS 2910"` for an outline you
+downloaded yourself, and `grades show` to review.
+
+The same pass records the instructors and TAs the outline names, with their email
+addresses. UPEI Moodle shows students few teachers and no addresses, so outlines
+are where the sender list gets them. An address is kept only if it is written in
+the outline.
+
+### 8. The Outlook redirect rule
 
 ```bash
 python -m pingme allowlist add registrar@upei.ca --label registrar   # optional extras
@@ -126,21 +143,10 @@ python -m pingme senders
 - Action: **Redirect to** your PingMe Gmail. Use *Redirect*, not *Forward*: a
   redirect keeps the professor as the sender, which is how PingMe tags mail by course.
 
-If Moodle hides a teacher's email, `senders` lists them so you can add the address
-with `allowlist add`. When a new TA appears in Moodle later, PingMe emails you and
-notes it in every brief until you run `senders` again.
-
-### 8. Grade weights (once per semester)
-
-```bash
-python -m pingme grades import
-```
-
-For each course, PingMe finds the outline on the course page, reads it, and
-proposes a breakdown with a weight for each Moodle assignment. Confirm, edit, or
-skip each course. Only confirmed weights affect ranking; unconfirmed courses are
-ranked by due date. Use `--file outline.pdf --course "CS 2910"` for an outline you
-downloaded yourself, and `grades show` to review.
+Teachers with no known address are listed separately; add them with
+`allowlist add <address> --label "<course>"`. When a new teacher or address appears
+(in Moodle or a re-imported outline), PingMe emails you and notes it in every brief
+until you run `senders` again.
 
 ### 9. Preview, then run
 
