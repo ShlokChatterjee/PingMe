@@ -80,3 +80,32 @@ def test_scrubber_ignores_link_labels_and_is_consistent():
 def test_page_kinds():
     assert page_kind("https://m.example/my/") == "dashboard"
     assert page_kind("https://m.example/mod/forum/view.php?id=3") == "forum"
+
+
+def test_scrubber_catches_names_beside_initials_badges(moodle):
+    from pingme.sources.capture import Recorded
+
+    html = moodle("participants_upei.html")
+    s = Scrubber()
+    s.learn([Recorded("participants", "participants_101.html", html)])
+    out = s.scrub(html)
+    for name in ("Ada Lovelace", "Charles Babbage", "Sam Student"):
+        assert name not in out
+    assert ">AL<" not in out and ">PP<" in out
+
+
+def test_scrubber_trusts_profile_links_with_unusual_names():
+    from pingme.sources.capture import Recorded
+
+    html = "".join(
+        f'<a href="https://m/user/view.php?id={i}">{name}</a> wrote: hello {name}<br>'
+        for i, name in enumerate(
+            ["Robin (Rob) Quill", "Morgan Vale -", ". Tamsin", "Lee Park 2", "Noor Ash ..."]
+        )
+    )
+    s = Scrubber()
+    s.learn([Recorded("forum", "forum_1.html", html)])
+    out = s.scrub(html)
+    for leak in ("Robin", "Morgan Vale", "Tamsin", "Lee Park", "Noor Ash"):
+        assert leak not in out, leak
+    assert "View profile" not in s.names
