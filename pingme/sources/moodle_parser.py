@@ -429,7 +429,13 @@ def parse_participant_rows(html: str, sel: Selectors | None = None) -> list[Part
     """
     sel = sel or default_selectors()
     soup = BeautifulSoup(html, "html.parser")
-    table = _select_required(soup, sel, "participants.table")[0]
+    tables = soup.select(sel.get("participants.table"))
+    if not tables:
+        count = soup.select_one(sel.get("participants.count"))
+        if count is not None and re.match(r"\s*0\b", _text(count)):
+            return []  # "0 participants found": a filter matched no one visible
+        raise ParseError(SOURCE, "selector 'participants.table' matched nothing on the page")
+    table = tables[0]
     roles_at = _header_index(table, [w.lower() for w in sel.get("participants.roles_header")])
     email_at = _header_index(table, [w.lower() for w in sel.get("participants.email_header")])
     people: list[Participant] = []
@@ -470,26 +476,23 @@ def parse_participants(html: str, course: str, sel: Selectors | None = None) -> 
 
 
 def fetch_teachers(page: MoodlePage, course: Course, sel: Selectors) -> list[Teacher]:
-    """Teachers only, one small role-filtered page per teacher role.
+    """Teachers only, from one small role-filtered page per teacher role.
 
-    If Moodle ignores the role filter (a page lists non-teachers), fall back to the
-    full participant list so no teacher is missed.
+    Moodle applies a role filter only when someone in the course holds that role;
+    otherwise it returns everyone. Either way the teachers are read from the rows
+    returned, so an ignored filter needs no second request: it means nobody has
+    that role. "0 participants found" (teachers hidden from students) is empty.
     """
     base = page.base_url
     found: dict[str, Teacher] = {}
     for role_id in sel.get("participants.teacher_role_ids"):
         page.goto(f"{base}/user/index.php?id={course.id}&roleid={role_id}&perpage=100")
-        people = parse_participant_rows(page.html(), sel)
-        if any(not is_teacher(p, sel) for p in people):
-            log.info(
-                "role filter ignored for %s; reading the full participant list", course.shortname
-            )
-            page.goto(f"{base}/user/index.php?id={course.id}&perpage=5000")
-            return parse_participants(page.html(), course.shortname, sel)
-        for person in people:
-            found.setdefault(
-                person.name, Teacher(course=course.shortname, name=person.name, email=person.email)
-            )
+        for person in parse_participant_rows(page.html(), sel):
+            if is_teacher(person, sel):
+                found.setdefault(
+                    person.name,
+                    Teacher(course=course.shortname, name=person.name, email=person.email),
+                )
     return list(found.values())
 
 

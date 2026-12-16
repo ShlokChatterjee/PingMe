@@ -284,11 +284,24 @@ def test_fetch_teachers_uses_role_filter(moodle):
     ]
 
 
-def test_fetch_teachers_falls_back_when_filter_ignored(moodle):
+def test_ignored_filter_reads_teachers_from_the_same_page(moodle):
+    """Moodle drops a role filter when nobody holds the role; no second request."""
     from pingme.sources.moodle_parser import Course, default_selectors, fetch_teachers
 
     page = TeacherPages(moodle, honour_filter=False)
     teachers = fetch_teachers(page, Course(101, "CS 2910", "CS 2910"), default_selectors())
     assert [t.name for t in teachers] == ["Ada Lovelace", "Charles Babbage"]
-    assert page.urls[-1] == f"{BASE}/user/index.php?id=101&perpage=5000"
-    assert len(page.urls) == 2  # one filtered try, then the full list
+    assert len(page.urls) == 2
+    assert all("roleid=" in url for url in page.urls)
+
+
+def test_zero_participants_found_is_empty_not_an_error():
+    from pingme.sources.moodle_parser import parse_participant_rows
+
+    html = (
+        '<div id="region-main"><p data-region="participant-count">0 participants found</p>'
+        '<div class="alert alert-info">Nothing to display</div></div>'
+    )
+    assert parse_participant_rows(html) == []
+    with pytest.raises(ParseError, match="participants.table"):
+        parse_participant_rows("<html><body>Unexpected page</body></html>")
