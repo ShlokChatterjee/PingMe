@@ -4,6 +4,7 @@ import pytest
 
 from pingme.sender_list import (
     SenderDirectory,
+    all_teachers,
     allowlist_add,
     allowlist_entries,
     allowlist_remove,
@@ -123,3 +124,70 @@ def test_notification_failure_retries(db, clock):
     notices = []
     check_new_teachers(db, clock, notices.append)
     assert len(notices) == 1
+
+
+def test_outline_contact_fills_hidden_moodle_email(db, clock):
+    from pingme.sender_list import build_sender_list, store_outline_contacts
+
+    store_teachers(db, {"CS 2910": [Teacher("CS 2910", "Ada Lovelace")]}, clock)
+    changed = store_outline_contacts(
+        db,
+        "CS 2910",
+        [
+            Teacher("CS 2910", "Dr. Ada M. Lovelace", "ALovelace@upei.ca", role="instructor"),
+            Teacher("CS 2910", "Sam Helper", "shelper@upei.ca", role="teaching_assistant"),
+        ],
+        clock,
+    )
+    assert [t.name for t in changed] == ["Dr. Ada M. Lovelace", "Sam Helper"]
+    rows = {t.name: t for t in all_teachers(db)}
+    assert set(rows) == {"Ada Lovelace", "Sam Helper"}  # matched by name, not duplicated
+    assert rows["Ada Lovelace"].email == "alovelace@upei.ca"
+    assert rows["Ada Lovelace"].role == "instructor" and rows["Ada Lovelace"].source == "moodle"
+    assert rows["Sam Helper"].source == "outline"
+    senders = build_sender_list(db)
+    assert senders.addresses == ["alovelace@upei.ca", "shelper@upei.ca"]
+    assert senders.missing_email == []
+
+
+def test_moodle_scrape_keeps_outline_contacts_and_emails(db, clock):
+    from pingme.sender_list import store_outline_contacts
+
+    store_teachers(db, {"CS 2910": [Teacher("CS 2910", "Ada Lovelace")]}, clock)
+    store_outline_contacts(
+        db,
+        "CS 2910",
+        [
+            Teacher("CS 2910", "Ada Lovelace", "ada@upei.ca"),
+            Teacher("CS 2910", "Sam Helper", "sam@upei.ca"),
+        ],
+        clock,
+    )
+    # Next scrape: Moodle still shows Ada without an email and does not list Sam.
+    store_teachers(db, {"CS 2910": [Teacher("CS 2910", "Ada Lovelace")]}, clock)
+    rows = {t.name: t.email for t in all_teachers(db)}
+    assert rows == {"Ada Lovelace": "ada@upei.ca", "Sam Helper": "sam@upei.ca"}
+
+
+def test_reimport_with_same_email_is_not_a_change(db, clock):
+    from pingme.sender_list import store_outline_contacts
+
+    contact = [Teacher("CS 2910", "Ada Lovelace", "ada@upei.ca")]
+    assert store_outline_contacts(db, "CS 2910", contact, clock)
+    assert store_outline_contacts(db, "CS 2910", contact, clock) == []
+
+
+def test_outline_contacts_are_new_senders(db, clock):
+    from pingme.sender_list import store_outline_contacts
+
+    store_outline_contacts(
+        db, "MATH 2910", [Teacher("MATH 2910", "Prof. Grace Hopper", "ghopper@upei.ca")], clock
+    )
+    assert [t.email for t in pending_new_teachers(db)] == ["ghopper@upei.ca"]
+
+
+def test_name_key_ignores_titles_and_middle_names():
+    from pingme.sender_list import name_key
+
+    assert name_key("Dr. Ada M. Lovelace") == name_key("ada lovelace") == "ada lovelace"
+    assert name_key("Prof Grace Brewster Hopper") == "grace hopper"
