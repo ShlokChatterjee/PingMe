@@ -19,20 +19,33 @@ from urllib.parse import parse_qs, urlparse
 from bs4 import BeautifulSoup
 
 from pingme.sources.errors import SessionExpiredError, SourceError
-from pingme.sources.moodle_parser import MoodlePage, MoodleScrape, parse_sesskey, scrape_moodle
+from pingme.sources.moodle_parser import (
+    MoodlePage,
+    MoodleScrape,
+    parse_sesskey,
+    person_name,
+    scrape_moodle,
+)
 
 EMAIL_RE = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")
 PROFILE_ID_RE = re.compile(r"(/user/(?:view|profile)\.php\?(?:[^\"'\s<>]*?&(?:amp;)?)?id=)(\d+)")
+WORD_RE = re.compile(r"[^\W\d_][\w'.-]*")
+INITIALS_RE = re.compile(r'(<span class="userinitials[^"]*"[^>]*>)[^<]{1,4}(</span>)')
 USER_ID_JSON_RE = re.compile(r'("user_?id"\s*:\s*)(\d+)', re.IGNORECASE)
-NAME_SELECTORS = (
+# Text of these is always a person's name, whatever characters it contains.
+PROFILE_LINK_SELECTORS = (
     'a[href*="/user/view.php"]',
     'a[href*="/user/profile.php"]',
+    'th a[href*="/user/"]',
+)
+# These usually hold a name, but may hold other text; only name-shaped text counts.
+NAME_SELECTORS = (
     ".usertext",
     ".logininfo a",
     ".author a",
     "td.author",
-    'th a[href*="/user/"]',
 )
+LINK_LABELS = {"view profile", "log out", "my courses", "edit profile", "profile"}
 PAGE_KINDS = (
     ("/my/", "dashboard"),
     ("/mod/assign/index.php", "assign_index"),
@@ -120,37 +133,91 @@ class Scrubber:
         self.emails: dict[str, str] = {}
         self.user_ids: dict[str, str] = {}
         self.secrets: set[str] = set()
+        self._by_first: dict[str, list[tuple[str, str]]] = {}
+        self._index_size = 0
 
     def learn(self, records: list[Recorded]) -> None:
         for record in records:
             if record.name.endswith(".html"):
                 soup = BeautifulSoup(record.content, "html.parser")
+                for selector in PROFILE_LINK_SELECTORS:
+                    for node in soup.select(selector):
+                        self._add_name(person_name(node), trusted=True)
                 for selector in NAME_SELECTORS:
                     for node in soup.select(selector):
-                        self._add_name(node.get_text(" ", strip=True))
+                        self._add_name(person_name(node))
+                for badge in soup.select(".userinitials[title], .userinitials[aria-label]"):
+                    label = str(badge.get("title") or badge.get("aria-label") or "")
+                    self._add_name(label, trusted=True)
                 sesskey = parse_sesskey(record.content)
                 if sesskey:
                     self.secrets.add(sesskey)
 
-    def _add_name(self, text: str) -> None:
+    def _add_name(self, text: str, trusted: bool = False) -> None:
+        """Remember a name to replace.
+
+        `trusted` text comes from a profile link, so any characters are allowed
+        ("Name (nickname) Surname", "Name -"). Otherwise only 2-5 plain words count.
+        The name is also stored without tokens that hold no letter, so ". Name"
+        and "Name -" are caught wherever the bare name appears.
+        """
         text = re.sub(r"\s+", " ", text).strip()
-        # A person's name: 2-5 words, letters only, not a link label like "View profile".
+        if not text or len(text) > 80 or text.lower() in LINK_LABELS:
+            return
         words = text.split(" ")
-        if not 2 <= len(words) <= 5 or not all(re.fullmatch(r"[^\W\d_][\w'.-]*", w) for w in words):
+        if not trusted and (
+            not 2 <= len(words) <= 5 or not all(re.fullmatch(r"[^\W\d_][\w'.-]*", w) for w in words)
+        ):
             return
-        if text.lower() in {"view profile", "log out", "my courses", "edit profile"}:
-            return
-        self.names.setdefault(text, f"Person {len(self.names) + 1}")
+        core = " ".join(w for w in words if any(ch.isalpha() for ch in w))
+        for variant in dict.fromkeys((text, core)):
+            if variant and WORD_RE.match(variant) and variant.lower() not in LINK_LABELS:
+                alias = self.names.get(text) or f"Person {len(self.names) + 1}"
+                self.names.setdefault(variant, alias)
 
     def scrub(self, text: str) -> str:
         for secret in self.secrets:
             text = text.replace(secret, "SESSKEY")
-        # Longest names first so "Alan Turing Jr" is replaced before "Alan Turing".
-        for name in sorted(self.names, key=len, reverse=True):
-            text = re.sub(re.escape(name), self.names[name], text, flags=re.IGNORECASE)
+        text = self._replace_names(text)
+        text = INITIALS_RE.sub(r"\1PP\2", text)
         text = EMAIL_RE.sub(self._email, text)
         text = PROFILE_ID_RE.sub(lambda m: m.group(1) + self._user_id(m.group(2)), text)
         return USER_ID_JSON_RE.sub(lambda m: m.group(1) + self._user_id(m.group(2)), text)
+
+    def _replace_names(self, text: str) -> str:
+        """Replace every known name in one linear scan over the words of `text`.
+
+        Names are indexed by their first word, so each word costs one dict lookup
+        however many names are known (a 1,000-name regex alternation was too slow
+        on multi-megabyte pages).
+        """
+        if not self.names:
+            return text
+        if self._index_size != len(self.names):
+            self._by_first = {}
+            for name, alias in self.names.items():
+                first = name.split(" ", 1)[0].lower()
+                self._by_first.setdefault(first, []).append((name.lower(), alias))
+            for candidates in self._by_first.values():
+                candidates.sort(key=lambda c: len(c[0]), reverse=True)  # longest first
+            self._index_size = len(self.names)
+        lower = text.lower()
+        out: list[str] = []
+        last = 0
+        for word in WORD_RE.finditer(text):
+            start = word.start()
+            if start < last:
+                continue  # inside a name already replaced
+            for name, alias in self._by_first.get(word.group(0).lower(), ()):
+                end = start + len(name)
+                after = lower[end : end + 1]
+                if lower.startswith(name, start) and not (after.isalnum() or after == "_"):
+                    out.append(text[last:start])
+                    out.append(alias)
+                    last = end
+                    break
+        out.append(text[last:])
+        return "".join(out)
 
     def _email(self, match: re.Match[str]) -> str:
         address = match.group(0).lower()
