@@ -14,7 +14,7 @@ from types import TracebackType
 from typing import Any
 
 from pingme.sources.errors import SessionExpiredError, SourceError
-from pingme.sources.session import is_dashboard_url, is_login_url
+from pingme.sources.session import describe_url, is_login_url, looks_logged_in
 
 log = logging.getLogger(__name__)
 
@@ -104,13 +104,25 @@ def save_private(path: Path, data: str) -> None:
         os.chmod(path, 0o600)
 
 
+def _page_logged_in(page, base_url: str) -> bool:
+    try:
+        url = page.url
+        has_logout = page.locator('a[href*="/login/logout.php"]').count() > 0
+    except Exception:  # page navigating or closed
+        return False
+    return looks_logged_in(url, base_url, has_logout)
+
+
 def interactive_login(
     base_url: str, output: Path, timeout_s: int = RELOGIN_TIMEOUT_S, poll_s: float = 1.0
 ) -> bool:
-    """Open a visible browser at Moodle; save the session once the dashboard loads.
+    """Open a visible browser at Moodle; save the session once a logged-in page loads.
 
-    The user types their own credentials and approves MFA. Returns False on timeout.
+    The user types their own credentials and approves MFA. Every tab is watched,
+    since sign-in can open a pop-up. Returns False on timeout or if the window closes.
     """
+    import json
+
     from playwright.sync_api import sync_playwright
 
     with sync_playwright() as pw:
@@ -120,17 +132,26 @@ def interactive_login(
             page = context.new_page()
             page.goto(dashboard_url(base_url), wait_until="domcontentloaded")
             deadline = time.monotonic() + timeout_s
+            seen: list[str] = []
             while time.monotonic() < deadline:
-                if is_dashboard_url(page.url, base_url):
-                    page.wait_for_load_state("domcontentloaded")
-                    import json
-
-                    save_private(Path(output), json.dumps(context.storage_state()))
-                    return True
+                pages = list(context.pages)
+                if not pages:
+                    return False  # every window was closed
+                for candidate in pages:
+                    if _page_logged_in(candidate, base_url):
+                        save_private(Path(output), json.dumps(context.storage_state()))
+                        return True
+                seen = [describe_url(p.url) for p in pages]
                 try:
-                    page.wait_for_timeout(poll_s * 1000)
-                except Exception:  # window closed by the user
-                    return False
+                    pages[0].wait_for_timeout(poll_s * 1000)
+                except Exception:
+                    if not context.pages:
+                        return False
+            log.warning(
+                "no logged-in Moodle page found under %s; last pages: %s",
+                base_url,
+                ", ".join(seen) or "none",
+            )
             return False
         finally:
             browser.close()

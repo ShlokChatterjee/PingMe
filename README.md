@@ -98,6 +98,10 @@ A browser window opens at Moodle. Log in, approve the MFA prompt, and the window
 closes by itself once your dashboard loads. The session is saved to
 `data/browser_state/moodle.json`, a live credential that is git-ignored.
 
+PingMe opens UPEI's Moodle at `https://moodle31.upei.ca`. If UPEI moves it, set
+`moodle.base_url` in `config.yaml`; when a login times out, `relogin` prints the
+address the browser reached.
+
 ### 6. First ingestion
 
 ```bash

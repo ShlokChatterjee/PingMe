@@ -44,7 +44,7 @@ class Settings:
 
     # General
     timezone: str = "America/Halifax"
-    moodle_base_url: str = "https://moodle.upei.ca"
+    moodle_base_url: str = "https://moodle31.upei.ca"
 
     # Ingestion (KTD-9, KTD-11)
     ingest_interval_hours: float = 3
