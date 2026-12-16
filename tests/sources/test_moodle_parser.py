@@ -182,3 +182,49 @@ def test_one_course_failing_makes_scrape_incomplete(moodle):
     assert any("CS 2910" in e for e in result.errors)
     math = [i for i in result.items if i.course == "MATH 2920"]
     assert any(i.item_id == "assign:6001" for i in math)
+
+
+def test_moodle5_activity_overview(moodle):
+    items = parse_assignment_index(moodle("assign_overview.html"), "CS 2910")
+    by_id = {i.item_id: i for i in items}
+    assert list(by_id) == ["assign:7001", "assign:7002", "assign:7003", "assign:7004"]
+    a1, a2, a3, reflection = by_id.values()
+    assert a1.title == "A1: Big-O Warm-up"  # decorative icon dropped
+    assert a2.title == "A2: Linked Lists"  # whitespace collapsed
+    assert a1.due_date == "2026-09-21T18:50:00+00:00"  # 3:50 PM ADT
+    assert (a1.status, a2.status, a3.status, reflection.status) == (
+        "graded",
+        "submitted",
+        "pending",
+        "pending",
+    )
+    assert reflection.due_date is None
+    assert a1.metadata["grade"] == "18.00"
+    assert a1.metadata["url"].endswith("view.php?id=7001")
+
+
+def test_overview_without_assignments_section_is_empty(moodle):
+    assert parse_assignment_index(moodle("assign_overview_none.html"), "Math Help") == []
+
+
+def test_unknown_page_still_raises():
+    with pytest.raises(ParseError):
+        parse_assignment_index("<html><body>Unexpected page</body></html>", "X")
+
+
+def test_course_names_are_unescaped():
+    payload = [
+        {
+            "error": False,
+            "data": {
+                "courses": [
+                    {
+                        "id": 1,
+                        "shortname": "Math Help Centre &amp;amp; Tutorial Assistants",
+                        "fullname": "x",
+                    }
+                ]
+            },
+        }
+    ]
+    assert parse_enrolled_courses(payload)[0].shortname == "Math Help Centre & Tutorial Assistants"
