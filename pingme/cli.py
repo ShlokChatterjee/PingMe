@@ -39,6 +39,9 @@ def build_parser() -> argparse.ArgumentParser:
     relogin = sub.add_parser("relogin", help="open a visible browser to log in to Moodle")
     relogin.add_argument("--output", help="where to save the session file")
 
+    cap = sub.add_parser("capture", help="save scrubbed Moodle pages for parser fixtures")
+    cap.add_argument("--output", help="folder to write to (default: data/captures/<time>)")
+
     sub.add_parser("senders", help="print the sender list for the Outlook redirect rule")
 
     allow = sub.add_parser("allowlist", help="manage extra relevant senders")
@@ -69,6 +72,7 @@ REQUIRED: dict[str, tuple[str, ...]] = {
     # Briefs build without the Claude key (KTD-6); the summary then reads unavailable.
     "brief": ("GMAIL_ADDRESS", "GMAIL_APP_PASSWORD", "BRIEFING_RECIPIENT"),
     "relogin": (),
+    "capture": (),
     "senders": (),
     "allowlist": (),
     "grades": ("LLM_API_KEY",),
@@ -116,6 +120,30 @@ def cmd_relogin(app: App, args: argparse.Namespace) -> int:
         return 0
     print("Login did not finish within 5 minutes. Run the command again.", file=sys.stderr)
     return 1
+
+
+def cmd_capture(app: App, args: argparse.Namespace) -> int:
+    from pingme.sources.browser import MoodleBrowser
+    from pingme.sources.capture import capture, write_capture
+    from pingme.sources.errors import SessionExpiredError
+    from pingme.sources.moodle_parser import PlaywrightMoodlePage
+
+    now = app.clock.now()
+    stamp = now.astimezone().strftime("%Y%m%d-%H%M%S")
+    out_dir = Path(args.output) if args.output else app.settings.db_path.parent / "captures" / stamp
+    print("Reading Moodle with the saved session (this takes a minute or two)...")
+    try:
+        with MoodleBrowser(app.settings.moodle_base_url, app.settings.browser_state_path) as b:
+            result = capture(PlaywrightMoodlePage(b), now, app.settings.timezone)
+    except SessionExpiredError:
+        print(
+            "The Moodle session has expired. Run `python -m pingme relogin` first.", file=sys.stderr
+        )
+        return 1
+    for line in write_capture(result, out_dir):
+        print(line)
+    print(f"Files are in {out_dir}")
+    return 0 if result.records else 1
 
 
 def cmd_senders(app: App, args: argparse.Namespace) -> int:
@@ -341,6 +369,7 @@ def cmd_chat(app: App, args: argparse.Namespace) -> int:
 
 COMMANDS: dict[str, Callable[[App, argparse.Namespace], int]] = {
     "relogin": cmd_relogin,
+    "capture": cmd_capture,
     "senders": cmd_senders,
     "allowlist": cmd_allowlist,
     "grades": cmd_grades,
