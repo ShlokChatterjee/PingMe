@@ -11,7 +11,12 @@ from bs4 import BeautifulSoup
 
 from pingme.sources.errors import SourceError
 
-OUTLINE_NAME = re.compile(r"outline|syllabus|course\s*info", re.IGNORECASE)
+# Matched against the file name with spaces and punctuation removed. Includes
+# misspellings seen on real course pages ("F26Ouline").
+OUTLINE_NAME = re.compile(
+    r"out?l[iy]?ne|ouline|otline|syll?ab|courseinfo|courseplan|coursedescription",
+    re.IGNORECASE,
+)
 RESOURCE_LINK = 'a[href*="/mod/resource/view.php"], a[href*="/pluginfile.php"]'
 MAX_CHARS = 60_000
 
@@ -22,16 +27,25 @@ class OutlineCandidate:
     url: str
 
 
-def find_outline_candidates(course_html: str, base_url: str) -> list[OutlineCandidate]:
+def course_files(course_html: str, base_url: str) -> list[OutlineCandidate]:
+    """Every file resource on a course page, in page order."""
     soup = BeautifulSoup(course_html, "html.parser")
     found: dict[str, OutlineCandidate] = {}
     for link in soup.select(RESOURCE_LINK):
         name = re.sub(r"\s+", " ", link.get_text(" ", strip=True))
         name = re.sub(r"\s+(File|PDF|Word document)$", "", name).strip()
         url = urljoin(base_url, link.get("href", ""))
-        if name and OUTLINE_NAME.search(name) and url not in found:
+        if name and url not in found:
             found[url] = OutlineCandidate(name, url)
     return list(found.values())
+
+
+def looks_like_outline(name: str) -> bool:
+    return bool(OUTLINE_NAME.search(re.sub(r"[\W_]+", "", name)))
+
+
+def find_outline_candidates(course_html: str, base_url: str) -> list[OutlineCandidate]:
+    return [f for f in course_files(course_html, base_url) if looks_like_outline(f.name)]
 
 
 def safe_filename(name: str) -> str:

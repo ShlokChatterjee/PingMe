@@ -251,12 +251,16 @@ def run_grade_import(app: App, args: argparse.Namespace, llm, ask=input, say=pri
                         app.settings.moodle_base_url, app.settings.browser_state_path
                     ).__enter__()
                 browser.goto(f"{app.settings.moodle_base_url}/course/view.php?id={course_id}")
-                candidates = of.find_outline_candidates(
-                    browser.page.content(), app.settings.moodle_base_url
-                )
+                page_html = browser.page.content()
+                candidates = of.find_outline_candidates(page_html, app.settings.moodle_base_url)
+                if not candidates:
+                    files = of.course_files(page_html, app.settings.moodle_base_url)
+                    if files:
+                        say(f"{course}: no file is named like an outline.")
+                        candidates = files
                 if not candidates:
                     answer = ask(
-                        f"{course}: no outline found. Path to the outline file (Enter to skip): "
+                        f"{course}: no files found. Path to the outline file (Enter to skip): "
                     ).strip()
                     if not answer:
                         continue

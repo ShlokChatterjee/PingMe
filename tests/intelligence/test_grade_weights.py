@@ -215,3 +215,16 @@ def test_reply_without_contacts_still_parses():
         FakeLLM(json_replies=[GOOD]), MODEL, "CS 2910", OUTLINE, assignments()
     )
     assert proposal.contacts == [] and proposal.problem is None
+
+
+def test_outline_names_with_typos_are_found():
+    from pingme.sources.outline_fetcher import course_files
+
+    html = (
+        '<a href="/mod/resource/view.php?id=1">Math2910-2 F26Ouline File</a>'
+        '<a href="/mod/resource/view.php?id=2">Exam 1 Formulas File</a>'
+        '<a href="/mod/resource/view.php?id=3">Online quiz rules File</a>'
+    )
+    base = "https://moodle31.upei.ca"
+    assert [c.name for c in find_outline_candidates(html, base)] == ["Math2910-2 F26Ouline"]
+    assert len(course_files(html, base)) == 3
