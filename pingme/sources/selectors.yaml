@@ -45,4 +45,9 @@ participants:
   name: 'th a, td.c1 a'
   email: 'td.c2, td[data-column="email"]'
   roles: 'td.c3, td[data-column="roles"]'
+  # Columns are found by header text first; the c2/c3 selectors above are fallbacks.
+  roles_header: ['roles']
+  email_header: ['email']
   teacher_roles: ['teacher', 'non-editing teacher', 'instructor', 'teaching assistant']
+  # Role ids for the roleid= filter (UPEI: 3 Teacher, 4 Non-editing teacher).
+  teacher_role_ids: [3, 4]

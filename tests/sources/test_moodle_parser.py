@@ -228,3 +228,67 @@ def test_course_names_are_unescaped():
         }
     ]
     assert parse_enrolled_courses(payload)[0].shortname == "Math Help Centre & Tutorial Assistants"
+
+
+def test_upei_participants_columns_found_by_header(moodle):
+    from pingme.sources.moodle_parser import parse_participant_rows
+
+    html = moodle("participants_upei.html")
+    rows = parse_participant_rows(html)
+    assert [p.name for p in rows] == ["Ada Lovelace", "Charles Babbage", "Sam Student"]
+    # Roles come from the "Roles" header (c2), not Groups (c3, which says "Teacher Prep").
+    assert [t.name for t in parse_participants(html, "CS 2910")] == [
+        "Ada Lovelace",
+        "Charles Babbage",
+    ]
+    assert all(t.email is None for t in parse_participants(html, "CS 2910"))
+
+
+class TeacherPages:
+    """A participants page per URL; `honour_filter` mimics Moodle applying roleid."""
+
+    def __init__(self, moodle, honour_filter=True):
+        self.base_url = BASE
+        self.moodle = moodle
+        self.honour = honour_filter
+        self.urls = []
+
+    def goto(self, url):
+        self.urls.append(url)
+        self.current = url
+        return url
+
+    def html(self):
+        page = self.moodle("participants_upei.html")
+        if not self.honour or "roleid" not in self.current:
+            return page
+        keep = "Ada Lovelace" if "roleid=3" in self.current else "Charles Babbage"
+        from bs4 import BeautifulSoup
+
+        soup = BeautifulSoup(page, "html.parser")
+        for row in soup.select("table#participants tbody tr"):
+            if keep not in row.get_text():
+                row.decompose()
+        return str(soup)
+
+
+def test_fetch_teachers_uses_role_filter(moodle):
+    from pingme.sources.moodle_parser import Course, default_selectors, fetch_teachers
+
+    page = TeacherPages(moodle)
+    teachers = fetch_teachers(page, Course(101, "CS 2910", "CS 2910"), default_selectors())
+    assert [t.name for t in teachers] == ["Ada Lovelace", "Charles Babbage"]
+    assert page.urls == [
+        f"{BASE}/user/index.php?id=101&roleid=3&perpage=100",
+        f"{BASE}/user/index.php?id=101&roleid=4&perpage=100",
+    ]
+
+
+def test_fetch_teachers_falls_back_when_filter_ignored(moodle):
+    from pingme.sources.moodle_parser import Course, default_selectors, fetch_teachers
+
+    page = TeacherPages(moodle, honour_filter=False)
+    teachers = fetch_teachers(page, Course(101, "CS 2910", "CS 2910"), default_selectors())
+    assert [t.name for t in teachers] == ["Ada Lovelace", "Charles Babbage"]
+    assert page.urls[-1] == f"{BASE}/user/index.php?id=101&perpage=5000"
+    assert len(page.urls) == 2  # one filtered try, then the full list

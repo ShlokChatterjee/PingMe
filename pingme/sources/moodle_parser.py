@@ -10,6 +10,7 @@ Course names are Moodle short names, which is also what the `.ics` feed uses.
 
 from __future__ import annotations
 
+import copy
 import html as html_lib
 import json
 import logging
@@ -394,25 +395,102 @@ def parse_news_forum(html: str, course: str, sel: Selectors | None = None) -> li
 _EMAIL = re.compile(r"[\w.+-]+@[\w-]+(\.[\w-]+)+")
 
 
-def parse_participants(html: str, course: str, sel: Selectors | None = None) -> list[Teacher]:
-    """Teachers and TAs of a course; email is None when Moodle hides it."""
+@dataclass
+class Participant:
+    name: str
+    email: str | None
+    roles: str  # lower-case role text, e.g. "teacher, non-editing teacher"
+
+
+def _header_index(table: Tag, words: list[str]) -> int | None:
+    """Column index whose header contains one of `words` (case-insensitive)."""
+    for index, th in enumerate(table.select("thead th")):
+        text = _text(th).lower()
+        if any(w in text for w in words):
+            return index
+    return None
+
+
+def person_name(node: Tag | None) -> str:
+    """A person's name from a profile link, without the initials badge or picture."""
+    if node is None:
+        return ""
+    node = copy.copy(node)
+    for extra in node.select(".userinitials, img, .userpicture"):
+        extra.decompose()
+    return _text(node)
+
+
+def parse_participant_rows(html: str, sel: Selectors | None = None) -> list[Participant]:
+    """Every real row of the participants table (Moodle pads pages with empty rows).
+
+    Columns are found by header text, since which columns appear depends on what
+    the viewer may see (students get no email column at UPEI).
+    """
     sel = sel or default_selectors()
     soup = BeautifulSoup(html, "html.parser")
     table = _select_required(soup, sel, "participants.table")[0]
-    teacher_roles = [r.lower() for r in sel.get("participants.teacher_roles")]
-    teachers: list[Teacher] = []
+    roles_at = _header_index(table, [w.lower() for w in sel.get("participants.roles_header")])
+    email_at = _header_index(table, [w.lower() for w in sel.get("participants.email_header")])
+    people: list[Participant] = []
     for row in table.select(sel.get("participants.row")):
-        roles = _text(row.select_one(sel.get("participants.roles"))).lower()
-        if not any(role in roles for role in teacher_roles):
+        if "emptyrow" in (row.get("class") or []):
             continue
-        name = _text(row.select_one(sel.get("participants.name")))
-        email_text = _text(row.select_one(sel.get("participants.email")))
+        cells = row.find_all(["td", "th"], recursive=False)
+        if roles_at is not None and roles_at < len(cells):
+            roles = _text(cells[roles_at])
+        else:
+            roles = _text(row.select_one(sel.get("participants.roles")))
+        if email_at is not None and email_at < len(cells):
+            email_text = _text(cells[email_at])
+        else:
+            email_text = _text(row.select_one(sel.get("participants.email")))
+        name = person_name(row.select_one(sel.get("participants.name")))
         match = _EMAIL.search(email_text)
         if name:
-            teachers.append(
-                Teacher(course=course, name=name, email=match.group(0).lower() if match else None)
+            people.append(
+                Participant(name, match.group(0).lower() if match else None, roles.lower())
             )
-    return teachers
+    return people
+
+
+def is_teacher(person: Participant, sel: Selectors | None = None) -> bool:
+    sel = sel or default_selectors()
+    return any(role.lower() in person.roles for role in sel.get("participants.teacher_roles"))
+
+
+def parse_participants(html: str, course: str, sel: Selectors | None = None) -> list[Teacher]:
+    """Teachers and TAs of a course; email is None when Moodle hides it."""
+    sel = sel or default_selectors()
+    return [
+        Teacher(course=course, name=p.name, email=p.email)
+        for p in parse_participant_rows(html, sel)
+        if is_teacher(p, sel)
+    ]
+
+
+def fetch_teachers(page: MoodlePage, course: Course, sel: Selectors) -> list[Teacher]:
+    """Teachers only, one small role-filtered page per teacher role.
+
+    If Moodle ignores the role filter (a page lists non-teachers), fall back to the
+    full participant list so no teacher is missed.
+    """
+    base = page.base_url
+    found: dict[str, Teacher] = {}
+    for role_id in sel.get("participants.teacher_role_ids"):
+        page.goto(f"{base}/user/index.php?id={course.id}&roleid={role_id}&perpage=100")
+        people = parse_participant_rows(page.html(), sel)
+        if any(not is_teacher(p, sel) for p in people):
+            log.info(
+                "role filter ignored for %s; reading the full participant list", course.shortname
+            )
+            page.goto(f"{base}/user/index.php?id={course.id}&perpage=5000")
+            return parse_participants(page.html(), course.shortname, sel)
+        for person in people:
+            found.setdefault(
+                person.name, Teacher(course=course.shortname, name=person.name, email=person.email)
+            )
+    return list(found.values())
 
 
 # -- navigation --------------------------------------------------------------
@@ -557,8 +635,7 @@ def scrape_moodle(
                 item.metadata["course_id"] = course.id
             result.items.extend(course_items)
 
-            page.goto(f"{base}/user/index.php?id={course.id}&perpage=5000")
-            result.teachers[name] = parse_participants(page.html(), name, sel)
+            result.teachers[name] = fetch_teachers(page, course, sel)
         except SessionExpiredError:
             raise
         except SourceError as exc:
