@@ -77,6 +77,8 @@ class Teacher:
     name: str
     email: str | None = None
     in_rule_list: bool = False
+    role: str | None = None  # "instructor", "teaching_assistant", ... (outlines)
+    source: str = "moodle"  # "moodle" or "outline"
 
 
 @dataclass

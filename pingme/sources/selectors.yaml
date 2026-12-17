@@ -41,6 +41,8 @@ news_forum:
 
 participants:
   table: 'table#participants'
+  # "0 participants found" when a filter matches no one visible (no table then).
+  count: '[data-region="participant-count"]'
   row: 'tbody tr'
   name: 'th a, td.c1 a'
   email: 'td.c2, td[data-column="email"]'

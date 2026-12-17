@@ -145,3 +145,22 @@ def test_items_due_between_and_scrape_log(db):
     assert db.last_ingestion_at() is None
     db.finish_scrape(log_id, "2026-12-14T16:01:00+00:00", found=2, new=2)
     assert db.last_ingestion_at() == "2026-12-14T16:01:00+00:00"
+
+
+def test_v1_database_upgrades_with_teacher_source(tmp_path):
+    import sqlite3
+
+    from pingme.storage.schema import MIGRATIONS, migrate
+
+    path = tmp_path / "old.db"
+    conn = sqlite3.connect(path)
+    conn.executescript("BEGIN;\n" + MIGRATIONS[0] + "\nPRAGMA user_version = 1;\nCOMMIT;")
+    conn.execute(
+        "INSERT INTO course_teachers (course, name, email, first_seen_at) "
+        "VALUES ('CS 2910', 'Ada Lovelace', NULL, '2026-09-01T00:00:00+00:00')"
+    )
+    conn.commit()
+    assert migrate(conn) == SCHEMA_VERSION
+    row = conn.execute("SELECT source, role FROM course_teachers").fetchone()
+    assert row == ("moodle", None)
+    conn.close()

@@ -9,6 +9,7 @@
 from __future__ import annotations
 
 import logging
+import re
 from collections.abc import Callable
 from dataclasses import dataclass, field
 
@@ -35,7 +36,11 @@ def normalize_pattern(pattern: str) -> str:
 
 
 def store_teachers(db: Database, teachers: dict[str, list[Teacher]], clock: Clock) -> None:
-    """Replace each scraped course's teacher list, keeping rule-list and warning state."""
+    """Replace each scraped course's Moodle teacher list, keeping rule-list and warning state.
+
+    Only Moodle-sourced rows are replaced; outline contacts stay. Moodle hides emails
+    from students, so a missing email never clears one already known.
+    """
     now = iso(clock.now())
     with db.connect() as conn:
         for course, people in teachers.items():
@@ -44,10 +49,11 @@ def store_teachers(db: Database, teachers: dict[str, list[Teacher]], clock: Cloc
                 r["name"]: r
                 for r in conn.execute("SELECT * FROM course_teachers WHERE course = ?", (course,))
             }
-            for name in set(existing) - names:
-                conn.execute(
-                    "DELETE FROM course_teachers WHERE course = ? AND name = ?", (course, name)
-                )
+            for name, row in existing.items():
+                if name not in names and row["source"] == "moodle":
+                    conn.execute(
+                        "DELETE FROM course_teachers WHERE course = ? AND name = ?", (course, name)
+                    )
             for teacher in people:
                 email = teacher.email.lower() if teacher.email else None
                 row = existing.get(teacher.name)
@@ -57,19 +63,86 @@ def store_teachers(db: Database, teachers: dict[str, list[Teacher]], clock: Cloc
                         "VALUES (?, ?, ?, ?)",
                         (course, teacher.name, email, now),
                     )
-                elif row["email"] != email:
-                    # A changed address has not been in a printed list yet.
-                    conn.execute(
-                        "UPDATE course_teachers SET email = ?, in_rule_list = 0, warned_at = NULL "
-                        "WHERE course = ? AND name = ?",
-                        (email, course, teacher.name),
-                    )
+                elif email and row["email"] != email:
+                    _set_email(conn, course, teacher.name, email)
+
+
+def _set_email(conn, course: str, name: str, email: str) -> None:
+    # A changed address has not been in a printed list yet.
+    conn.execute(
+        "UPDATE course_teachers SET email = ?, in_rule_list = 0, warned_at = NULL "
+        "WHERE course = ? AND name = ?",
+        (email, course, name),
+    )
+
+
+_TITLES = {"dr", "prof", "professor", "mr", "mrs", "ms", "mx"}
+
+
+def name_key(name: str) -> str:
+    """Compare names loosely: "Dr. Ada M. Lovelace" and "Ada Lovelace" match."""
+    words = [w for w in re.findall(r"[^\W\d_]+", name.lower()) if w not in _TITLES]
+    if len(words) > 2:
+        words = [words[0], words[-1]]  # drop middle names and initials
+    return " ".join(words)
+
+
+def store_outline_contacts(
+    db: Database, course: str, contacts: list[Teacher], clock: Clock
+) -> list[Teacher]:
+    """Merge contacts read from a course outline; return the new or changed ones.
+
+    A contact matching a Moodle teacher (by email or loosely by name) fills in that
+    row's email; otherwise it is added with source 'outline'. Outline rows are never
+    removed by Moodle scrapes; re-importing an outline updates them.
+    """
+    now = iso(clock.now())
+    changed: list[Teacher] = []
+    with db.connect() as conn:
+        rows = conn.execute("SELECT * FROM course_teachers WHERE course = ?", (course,)).fetchall()
+        for contact in contacts:
+            email = contact.email.lower() if contact.email else None
+            match = next((r for r in rows if email and r["email"] == email), None) or next(
+                (r for r in rows if name_key(r["name"]) == name_key(contact.name)), None
+            )
+            if match is None:
+                conn.execute(
+                    "INSERT INTO course_teachers "
+                    "(course, name, email, first_seen_at, source, role) "
+                    "VALUES (?, ?, ?, ?, 'outline', ?)",
+                    (course, contact.name, email, now, contact.role),
+                )
+                changed.append(contact)
+                rows = conn.execute(
+                    "SELECT * FROM course_teachers WHERE course = ?", (course,)
+                ).fetchall()
+                continue
+            if contact.role and not match["role"]:
+                conn.execute(
+                    "UPDATE course_teachers SET role = ? WHERE course = ? AND name = ?",
+                    (contact.role, course, match["name"]),
+                )
+            if email and match["email"] != email:
+                _set_email(conn, course, match["name"], email)
+                changed.append(contact)
+    return changed
+
+
+def _teacher(row) -> Teacher:
+    return Teacher(
+        row["course"],
+        row["name"],
+        row["email"],
+        bool(row["in_rule_list"]),
+        role=row["role"],
+        source=row["source"],
+    )
 
 
 def all_teachers(db: Database) -> list[Teacher]:
     with db.connect() as conn:
         rows = conn.execute("SELECT * FROM course_teachers ORDER BY course, name").fetchall()
-    return [Teacher(r["course"], r["name"], r["email"], bool(r["in_rule_list"])) for r in rows]
+    return [_teacher(r) for r in rows]
 
 
 def pending_new_teachers(db: Database) -> list[Teacher]:
@@ -80,7 +153,7 @@ def pending_new_teachers(db: Database) -> list[Teacher]:
             "  SELECT 1 FROM course_teachers p WHERE p.email = t.email AND p.in_rule_list = 1"
             ") ORDER BY t.course, t.name"
         ).fetchall()
-    return [Teacher(r["course"], r["name"], r["email"], False) for r in rows]
+    return [_teacher(r) for r in rows]
 
 
 def check_new_teachers(db: Database, clock: Clock, notify: NewTeacherNotifier | None) -> list[str]:
@@ -158,8 +231,10 @@ def build_sender_list(db: Database) -> SenderList:
     domains: set[str] = set()
     for pattern, _ in allowlist_entries(db):
         (addresses if "@" in pattern else domains).add(pattern)
-    with_email = {t.name for t in teachers if t.email}
-    missing = [t for t in teachers if not t.email and t.name not in with_email]
+    with_email = {(t.course, name_key(t.name)) for t in teachers if t.email}
+    missing = [
+        t for t in teachers if not t.email and (t.course, name_key(t.name)) not in with_email
+    ]
     return SenderList(sorted(addresses), sorted(domains), missing)
 
 
@@ -176,7 +251,11 @@ def format_sender_list(senders: SenderList) -> str:
     else:
         lines.append("(no senders yet: run an ingestion with a valid Moodle session first)")
     if senders.missing_email:
-        lines += ["", "Moodle hides these teachers' addresses; add them by hand:"]
+        lines += [
+            "",
+            "No address known for these teachers. `python -m pingme grades import` reads",
+            "them from course outlines; otherwise add them by hand:",
+        ]
         lines += [f"  - {t.name} ({t.course})" for t in senders.missing_email]
         lines += ["Then: python -m pingme allowlist add <address> --label '<course>'"]
     return "\n".join(lines)

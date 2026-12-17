@@ -133,7 +133,14 @@ CREATE TRIGGER scraped_items_au AFTER UPDATE ON scraped_items BEGIN
 END;
 """
 
-MIGRATIONS: list[str] = [_V1]
+# V2: teachers can also come from course outlines, which list emails Moodle hides
+# from students. `source` keeps a Moodle scrape from deleting outline contacts.
+_V2 = """
+ALTER TABLE course_teachers ADD COLUMN source TEXT NOT NULL DEFAULT 'moodle';
+ALTER TABLE course_teachers ADD COLUMN role TEXT;
+"""
+
+MIGRATIONS: list[str] = [_V1, _V2]
 
 SCHEMA_VERSION = len(MIGRATIONS)
 
