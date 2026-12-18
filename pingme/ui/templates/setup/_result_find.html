@@ -1,0 +1,15 @@
+{% set lookup = task.result.lookup %}
+{% if lookup.problem %}
+<p class="notice error">{{ lookup.problem }}</p>
+{% elif not lookup.candidates %}
+<p class="notice error">No files on this course page. Skip it, or use <code>python -m pingme grades import --file</code> later.</p>
+{% else %}
+{% if not lookup.named_like_outline %}<p class="muted">No file is named like an outline; these are all the course's files.</p>{% endif %}
+<form hx-post="/setup/grades/propose" hx-target="closest div" hx-swap="innerHTML">
+  <input type="hidden" name="course" value="{{ task.result.course }}">
+  {% for c in lookup.candidates %}
+  <label class="inline"><input type="radio" name="candidate" value="{{ loop.index0 }}" {% if loop.first %}checked{% endif %}> {{ c.name }}</label>
+  {% endfor %}
+  <button type="submit">Read this file</button>
+</form>
+{% endif %}

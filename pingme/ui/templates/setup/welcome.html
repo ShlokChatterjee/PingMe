@@ -1,0 +1,22 @@
+{% extends "setup/_layout.html" %}
+{% block step %}
+<h1>Welcome to PingMe</h1>
+<p>PingMe watches your UPEI Moodle courses and the email your teachers send, and emails you a short brief every morning and a plan for the week ahead.</p>
+<h2>What PingMe reads</h2>
+<ul>
+  <li>Your Moodle courses, assignments, due dates and announcements.</li>
+  <li>Your Moodle calendar feed.</li>
+  <li>Email your teachers send, if you choose to forward it to a separate PingMe Gmail.</li>
+</ul>
+<h2>Your privacy</h2>
+<ul>
+  <li>PingMe runs only on this computer. Your data stays here.</li>
+  <li>PingMe never sees or stores your UPEI password. You sign in to Moodle yourself in a browser window; PingMe keeps only that signed-in session.</li>
+  <li>Passwords and keys go in {{ keychain }} (your system keychain), not in files.</li>
+  <li>If you add a Claude API key, only the course emails PingMe has and the summaries it writes are sent to Claude.</li>
+</ul>
+<p class="banner warn">UPEI's IT policy has not confirmed that automated Moodle access and forwarding university email are allowed. Check before relying on PingMe.</p>
+<div class="actions">
+  <button type="button" class="primary" hx-post="/setup/start">Start setup</button>
+</div>
+{% endblock %}

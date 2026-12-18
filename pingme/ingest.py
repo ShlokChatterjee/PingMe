@@ -115,11 +115,16 @@ class Ingestor:
         # two cycles at once would race on the Gmail cursor and on inserts.
         self._lock = threading.Lock()
 
-    def run(self, deadline: float | None = None) -> IngestResult:
+    def run(
+        self,
+        deadline: float | None = None,
+        progress: Callable[[str, SourceResult | None], None] | None = None,
+    ) -> IngestResult:
         """Run every source once. `deadline` is a time.monotonic() budget limit.
 
         Only one cycle runs at a time; a caller with a deadline waits at most until
-        the deadline for a running cycle to finish, then skips.
+        the deadline for a running cycle to finish, then skips. `progress` is called
+        with (source, None) as each source starts and (source, result) as it ends.
         """
         timeout = -1 if deadline is None else max(0.0, deadline - time.monotonic())
         if not self._lock.acquire(timeout=timeout):
@@ -128,11 +133,22 @@ class Ingestor:
                 [SourceResult(s, skipped=busy) for s in ("moodle_ics", "gmail", "moodle")]
             )
         try:
-            return self._run_all(deadline)
+            return self._run_all(deadline, progress)
         finally:
             self._lock.release()
 
-    def _run_all(self, deadline: float | None) -> IngestResult:
+    def _run_all(
+        self,
+        deadline: float | None,
+        progress: Callable[[str, SourceResult | None], None] | None = None,
+    ) -> IngestResult:
+        def report(source: str, outcome: SourceResult | None) -> None:
+            if progress is not None:
+                try:
+                    progress(source, outcome)
+                except Exception:  # a display problem must not stop ingestion
+                    log.debug("progress callback failed", exc_info=True)
+
         result = IngestResult()
         for source, step in (
             ("moodle_ics", self._ingest_ics),
@@ -140,9 +156,12 @@ class Ingestor:
             ("moodle", self._ingest_moodle),
         ):
             if deadline is not None and time.monotonic() > deadline:
-                result.results.append(SourceResult(source, skipped="time budget used up"))
-                continue
-            result.results.append(self._run_source(source, step))
+                outcome = SourceResult(source, skipped="time budget used up")
+            else:
+                report(source, None)
+                outcome = self._run_source(source, step)
+            result.results.append(outcome)
+            report(source, outcome)
         return result
 
     def _run_source(self, source: str, step: Callable[[SourceResult], None]) -> SourceResult:

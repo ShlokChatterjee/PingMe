@@ -1,0 +1,21 @@
+<form id="schedule-form" hx-post="/setup/schedule" hx-target="#schedule-form" hx-swap="outerHTML">
+  {% for f in fields %}
+  <div class="field">
+    <label for="{{ f.name }}">{{ f.label }}</label>
+    {% if f.kind == "select" %}
+    <select id="{{ f.name }}" name="{{ f.name }}">
+      {% for choice in f.choices %}<option value="{{ choice }}" {% if choice == values[f.name] %}selected{% endif %}>{{ choice }}</option>{% endfor %}
+    </select>
+    {% else %}
+    <input id="{{ f.name }}" name="{{ f.name }}" value="{{ values[f.name] }}" type="{{ 'time' if f.kind == 'time' else 'text' }}"
+           {% if errors.get(f.name) %}aria-invalid="true" aria-describedby="err_{{ f.name }}"{% endif %}>
+    {% endif %}
+    {% if f.name == "timezone" %}<p class="muted">Taken from this computer.</p>{% endif %}
+    {% if errors.get(f.name) %}<p class="error-text" id="err_{{ f.name }}">{{ errors[f.name] }}</p>{% endif %}
+  </div>
+  {% endfor %}
+  <div class="actions nav-actions">
+    <a href="/setup/email">Back</a>
+    <button type="submit" class="primary">Continue</button>
+  </div>
+</form>

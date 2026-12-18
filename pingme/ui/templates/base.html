@@ -7,10 +7,14 @@
   <title>PingMe</title>
   <link rel="stylesheet" href="/static/style.css">
   <script src="/static/htmx.min.js" defer></script>
+  <script src="/static/copy.js" defer></script>
 </head>
 <body hx-headers='{"X-PingMe-Token": "{{ token }}"}'>
   <header class="topbar">
     <span class="brand">PingMe</span>
+    {% if wizard %}
+    <span class="muted">Setup</span>
+    {% else %}
     <nav aria-label="Main">
       <a href="/today" {% if active == "today" %}aria-current="page"{% endif %}>Today</a>
       <a href="/week" {% if active == "week" %}aria-current="page"{% endif %}>This week</a>
@@ -18,6 +22,7 @@
       <a href="/status" {% if active == "status" %}aria-current="page"{% endif %}>Status</a>
       <a href="/settings" {% if active == "settings" %}aria-current="page"{% endif %}>Settings</a>
     </nav>
+    {% endif %}
   </header>
   <main>
     {% block content %}{% endblock %}

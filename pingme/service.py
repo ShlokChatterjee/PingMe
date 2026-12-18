@@ -238,9 +238,19 @@ class PingMeService:
 
     # -- ingestion and briefs ---------------------------------------------------------
 
-    def ingest(self, deadline: float | None = None) -> Any:
-        """Run one ingestion cycle (IngestResult)."""
-        return self.ingestor.run(deadline)
+    def ingest(
+        self,
+        deadline: float | None = None,
+        progress: Callable[[str, Any], None] | None = None,
+    ) -> Any:
+        """Run one ingestion cycle (IngestResult).
+
+        `progress(source, None)` is called as each source starts and
+        `progress(source, SourceResult)` as it finishes.
+        """
+        if progress is None:
+            return self.ingestor.run(deadline)
+        return self.ingestor.run(deadline, progress=progress)
 
     def preview_brief(self, kind: str) -> Briefing:
         """Build a brief without sending or saving it."""
@@ -366,9 +376,12 @@ class PingMeService:
         now = self.clock.now()
         stamp = now.astimezone().strftime("%Y%m%d-%H%M%S")
         folder = out_dir or self.settings.data_dir / "captures" / stamp
+        from pingme.sources.capture import capture_calendar_export
+
         try:
             browser = self._open_browser()
             result = capture(PlaywrightMoodlePage(browser), now, self.settings.timezone)
+            capture_calendar_export(result, browser)
         finally:
             self.close_browser()
         return result, write_capture(result, folder), folder
@@ -550,6 +563,99 @@ class PingMeService:
             "daily_brief": daily.get_next_fire_time(None, now),
             "weekly_brief": weekly.get_next_fire_time(None, now),
         }
+
+    # -- first-run setup ----------------------------------------------------------------
+
+    def setup_needed(self) -> bool:
+        """True before the setup wizard has finished (no settings yet, or mid-wizard)."""
+        path = self.settings_file
+        if not path.is_file():
+            return True
+        setup = read_settings_json(path).get("setup")
+        return isinstance(setup, dict) and bool(setup.get("in_progress"))
+
+    def begin_setup(self) -> None:
+        """Mark the wizard as started, so a restart mid-way returns to it."""
+        update_settings_json(self.settings_file, {("setup", "in_progress"): True})
+
+    def finish_setup(self) -> None:
+        from pingme.clock import iso
+
+        update_settings_json(
+            self.settings_file,
+            {("setup", "in_progress"): None, ("setup", "completed_at"): iso(self.clock.now())},
+        )
+
+    def detect_courses(self) -> list[tuple[str, str]]:
+        """(short name, full name) of each current course, read with the saved session."""
+        from pingme.sources.moodle_parser import PlaywrightMoodlePage, list_courses
+
+        try:
+            courses = list_courses(PlaywrightMoodlePage(self._open_browser()))
+        finally:
+            self.close_browser()
+        return [(c.shortname, c.fullname) for c in courses]
+
+    def connect_calendar(self) -> None:
+        """Generate the calendar feed address from the session and store it as a secret."""
+        from pingme.sources.calendar_export import export_calendar
+
+        try:
+            export = export_calendar(self._open_browser())
+        finally:
+            self.close_browser()
+        self.set_secret("MOODLE_ICS_URL", export.url)
+
+    def send_test_email(self) -> str:
+        """Send a short test message to the brief recipient; returns the address.
+
+        Raises SourceError with a readable reason (never the password).
+        """
+        import smtplib
+
+        from pingme.sources.errors import SourceError
+
+        s = self.settings
+        missing = [
+            label
+            for label, value in (
+                ("the PingMe Gmail address", s.gmail_address),
+                ("the Gmail app password", s.gmail_app_password),
+                ("where to send briefs", s.briefing_recipient),
+            )
+            if not value
+        ]
+        if missing:
+            listed = ", ".join(missing[:-1]) + " and " if len(missing) > 1 else ""
+            raise SourceError("email", "first fill in " + listed + missing[-1])
+        text = (
+            "This is a test from PingMe. Your daily brief will arrive at this address "
+            f"at {s.daily_time} and your weekly brief on {s.weekly_day} at {s.weekly_time}."
+        )
+        html = f"<p>{text}</p>"
+        try:
+            self.sender.send("PingMe test email", html, text)
+        except smtplib.SMTPAuthenticationError:
+            raise SourceError(
+                "email", "Gmail refused the address or app password; check both"
+            ) from None
+        except (smtplib.SMTPException, OSError) as exc:
+            raise SourceError("email", f"could not send ({type(exc).__name__})") from None
+        return s.briefing_recipient
+
+    @staticmethod
+    def system_timezone(fallback: str = "America/Halifax") -> str:
+        """The computer's IANA time zone, or `fallback` if it cannot be read."""
+        from zoneinfo import ZoneInfo
+
+        try:
+            import tzlocal
+
+            name = tzlocal.get_localzone_name()
+            ZoneInfo(name)
+            return name
+        except Exception:
+            return fallback
 
     # -- settings and data ---------------------------------------------------------------
 

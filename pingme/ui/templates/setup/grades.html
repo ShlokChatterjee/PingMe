@@ -1,0 +1,24 @@
+{% extends "setup/_layout.html" %}
+{% block step %}
+<h1>Grade weights</h1>
+{% if not has_llm %}
+<p class="notice error">Grade weights are read from course outlines by Claude. Add a Claude API key in Settings first, or skip this.</p>
+{% elif not courses %}
+<p>No courses yet. Run the first check, then come back here or use <code>python -m pingme grades import</code>.</p>
+{% else %}
+<p>For each course, PingMe finds the outline on the course page and proposes a grade breakdown. Nothing is saved until you confirm it. Skip any course you like.</p>
+{% for course in courses %}
+<section class="course-block">
+  <h2>{{ course }}</h2>
+  <form hx-post="/setup/grades/find" hx-target="#grades-{{ loop.index }}" hx-swap="innerHTML">
+    <input type="hidden" name="course" value="{{ course }}">
+    <button type="submit">Find the outline</button>
+  </form>
+  <div id="grades-{{ loop.index }}" aria-live="polite"></div>
+</section>
+{% endfor %}
+{% endif %}
+<div class="actions nav-actions">
+  <a href="/setup/finish">Back to the first check</a>
+</div>
+{% endblock %}

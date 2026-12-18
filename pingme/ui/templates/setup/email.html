@@ -1,0 +1,30 @@
+{% extends "setup/_layout.html" %}
+{% block step %}
+<h1>Where to send briefs</h1>
+<p>PingMe emails your briefs from a separate Gmail account that you create for it, using a Gmail app password (Google Account, Security, 2-Step Verification, App passwords).</p>
+<form hx-post="/setup/email" hx-target="#email-result" hx-swap="innerHTML">
+  <div class="field">
+    <label for="briefing_recipient">Send briefs to</label>
+    <input id="briefing_recipient" name="briefing_recipient" type="email" value="{{ briefing_recipient }}" required autocomplete="email">
+    <p class="muted">Your personal inbox.</p>
+  </div>
+  <div class="field">
+    <label for="gmail_address">PingMe Gmail address</label>
+    <input id="gmail_address" name="gmail_address" type="email" value="{{ gmail_address }}" autocomplete="off">
+  </div>
+  <div class="field">
+    <label for="gmail_app_password">Gmail app password</label>
+    <input id="gmail_app_password" name="gmail_app_password" type="password" autocomplete="off" placeholder="{% if password_stored %}•••••••• stored{% else %}16 letters{% endif %}">
+  </div>
+  <div class="actions">
+    <button type="submit" class="primary">Save</button>
+    <button type="button" hx-post="/setup/email/test" hx-target="#email-test" hx-swap="innerHTML">Send a test email</button>
+  </div>
+</form>
+<div id="email-result" aria-live="polite"></div>
+<div id="email-test" aria-live="polite"></div>
+<div class="actions nav-actions">
+  <a href="/setup/calendar">Back</a>
+  <a href="/setup/schedule" class="button-link">Continue</a>
+</div>
+{% endblock %}
