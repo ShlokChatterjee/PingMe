@@ -112,7 +112,11 @@ def cmd_relogin(app: App, args: argparse.Namespace) -> int:
     print("Opening a browser window. Log in to Moodle and approve the MFA prompt.")
     print("The window closes by itself once your dashboard loads (5 minute limit).")
     manager = MoodleSessionManager(app.db, app.clock)
-    ok = manager.relogin(lambda: interactive_login(app.settings.moodle_base_url, output))
+    ok = manager.relogin(
+        lambda: interactive_login(
+            app.settings.moodle_base_url, output, browser_preference=app.settings.browser
+        )
+    )
     if ok:
         print(f"Saved the Moodle session to {output}.")
         if args.output:
@@ -138,7 +142,11 @@ def cmd_capture(app: App, args: argparse.Namespace) -> int:
     out_dir = Path(args.output) if args.output else app.settings.db_path.parent / "captures" / stamp
     print("Reading Moodle with the saved session (this takes a minute or two)...")
     try:
-        with MoodleBrowser(app.settings.moodle_base_url, app.settings.browser_state_path) as b:
+        with MoodleBrowser(
+            app.settings.moodle_base_url,
+            app.settings.browser_state_path,
+            browser=app.settings.browser,
+        ) as b:
             result = capture(PlaywrightMoodlePage(b), now, app.settings.timezone)
     except SessionExpiredError:
         print(
@@ -248,7 +256,9 @@ def run_grade_import(app: App, args: argparse.Namespace, llm, ask=input, say=pri
                     from pingme.sources.browser import MoodleBrowser
 
                     browser = MoodleBrowser(
-                        app.settings.moodle_base_url, app.settings.browser_state_path
+                        app.settings.moodle_base_url,
+                        app.settings.browser_state_path,
+                        browser=app.settings.browser,
                     ).__enter__()
                 browser.goto(f"{app.settings.moodle_base_url}/course/view.php?id={course_id}")
                 page_html = browser.page.content()
