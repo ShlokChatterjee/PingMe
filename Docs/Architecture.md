@@ -125,6 +125,8 @@ Builds the address list for the Outlook redirect rule from `course_teachers` plu
 
 Downloads the Moodle calendar export URL every scrape cycle. It needs no session, so due dates and deadline moves stay current even when every login has expired. Each event stores its Moodle event id as `link_key`; briefs and chat merge a `.ics` row with the Moodle row sharing that key (or, failing that, the same course and title), preferring Moodle's fields unless Moodle is stale. Error messages never include the feed URL, which embeds a private token.
 
+The setup wizard fills in this URL itself (`pingme/sources/calendar_export.py`): with the saved session it opens `calendar/export.php`, picks *All* events and *Recent and upcoming*, presses **Get calendar URL**, and reads the `export_execute.php` address from the reply. Only an address on the configured Moodle host with a user id and token is accepted, and it goes straight into the keychain. Pasting the address is the fallback.
+
 ### Change Detector
 
 Compares every `ScrapedItem` with the stored row keyed on `source + item_id`:
@@ -361,6 +363,8 @@ pingme/
 ├── service.py               # PingMeService: every operation, for the CLI and the desktop app
 ├── ui/                      # Desktop window: FastAPI on 127.0.0.1 + pywebview, Jinja + htmx
 │   ├── server.py            # Routes, per-launch token, Status and Settings screens
+│   ├── wizard.py            # First-run setup wizard (shown until setup finishes)
+│   ├── tasks.py             # Background runner for slow wizard steps, polled by htmx
 │   ├── forms.py             # Settings fields and form parsing
 │   ├── launcher.py          # Free-port uvicorn thread and the native window
 │   ├── templates/           # Server-rendered pages and htmx partials
@@ -385,6 +389,7 @@ pingme/
 │   ├── browser.py           # Playwright with the saved session; interactive re-login
 │   ├── session.py           # Source status lifecycle and Moodle session manager
 │   ├── moodle_parser.py     # AJAX calls + page parsing
+│   ├── calendar_export.py   # Calendar feed address from the signed-in export page
 │   ├── outline_fetcher.py   # Outline discovery, download, PDF/DOCX text
 │   └── selectors.yaml       # CSS selectors for Moodle pages
 ├── intelligence/
