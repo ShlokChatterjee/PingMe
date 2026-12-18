@@ -1,0 +1,7 @@
+{% if summary_state == "ready" %}
+<p class="summary">{{ brief.summary }}</p>
+{% elif summary_state == "pending" %}
+<p class="summary working" hx-get="/{{ screen }}/summary" hx-trigger="load" hx-swap="outerHTML">Writing a summary...</p>
+{% elif summary_state == "failed" %}
+<p class="summary muted">AI summary unavailable right now. Everything below is complete.</p>
+{% endif %}

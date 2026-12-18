@@ -1,0 +1,10 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="with-panel">
+  <div class="main-column">
+    <h1>This week</h1>
+    {% include "_brief.html" %}
+  </div>
+  <aside id="item-panel" class="item-panel" aria-live="polite"></aside>
+</div>
+{% endblock %}

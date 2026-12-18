@@ -42,7 +42,7 @@
 {%- endmacro %}
 
 {% macro summary_block(brief) -%}
-<p style="margin:12px 0;{% if not brief.summary_available %}color:#71717a;font-style:italic;{% endif %}">{{ brief.summary }}</p>
+{% if brief.summary %}<p style="margin:12px 0;{% if not brief.summary_available %}color:#71717a;font-style:italic;{% endif %}">{{ brief.summary }}</p>{% endif %}
 {%- endmacro %}
 
 {% macro notes_block(brief) -%}

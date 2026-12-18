@@ -58,6 +58,13 @@ DATA_ENTRIES = (
 EXPORT_EXCLUDED = ("browser_state",)
 
 
+def open_link(url: str) -> None:
+    """Open a web page in the system browser (not in the app window)."""
+    import webbrowser
+
+    webbrowser.open(url)
+
+
 def open_folder(path: Path) -> None:
     """Show a folder in the system file manager."""
     if sys.platform == "win32":
@@ -109,6 +116,18 @@ class GradeProposal:
 
 
 @dataclass
+class BriefView:
+    """A brief for the Today / This week screens.
+
+    summary_state: "none" (no Claude key, no summary paragraph), "pending" (not
+    written yet: ask brief_view(kind, summarize=True)), "ready", or "failed".
+    """
+
+    brief: Briefing
+    summary_state: str
+
+
+@dataclass
 class StatusSummary:
     sources: list[SourceStatus]
     last_ingestion_at: str | None
@@ -151,6 +170,7 @@ class PingMeService:
         browser_factory: Callable[[], Any] | None = None,
         settings_loader: Callable[[], Settings] | None = None,
         opener: Callable[[Path], None] | None = None,
+        link_opener: Callable[[str], None] | None = None,
     ):
         self.settings = settings
         if db is None:
@@ -165,6 +185,10 @@ class PingMeService:
         self._browser_factory = browser_factory
         self._settings_loader = settings_loader
         self._opener = opener or open_folder
+        self._link_opener = link_opener or open_link
+        # Last summary written per brief kind, keyed by the facts Claude was given, so
+        # reopening Today does not ask Claude again until something changes.
+        self._summaries: dict[str, tuple[str, str, list[str | None]]] = {}
         # Clients built from the settings are rebuilt when the settings change;
         # ones passed in (tests) are kept.
         given = {"_llm": llm, "_sender": sender, "_ingestor": ingestor}
@@ -233,6 +257,64 @@ class PingMeService:
         from pingme.intelligence.brief_builder import build_brief
 
         return build_brief(self.db, self.settings, self.clock, kind, self.llm)
+
+    def brief_view(self, kind: str, summarize: bool = False) -> BriefView:
+        """The brief as of now, from the same builder as the emailed brief.
+
+        Without `summarize` this never calls Claude: a summary already written for
+        exactly these facts is reused, otherwise the state is "pending".
+        """
+        import hashlib
+
+        from pingme.intelligence.brief_builder import add_summary, assemble_brief, summary_facts
+
+        brief, emails = assemble_brief(self.db, self.settings, self.clock, kind)
+        if self.llm is None:
+            return BriefView(brief, "none")
+        key = hashlib.sha256(summary_facts(brief, emails).encode("utf-8")).hexdigest()
+        cached = self._summaries.get(kind)
+        if cached is not None and cached[0] == key:
+            _, brief.summary, details = cached
+            brief.summary_available = True
+            for item, detail in zip(brief.email_highlights, details, strict=False):
+                item.detail = detail
+            return BriefView(brief, "ready")
+        if not summarize:
+            return BriefView(brief, "pending")
+        add_summary(brief, emails, self.llm, self.settings.brief_model)
+        if not brief.summary_available:
+            return BriefView(brief, "failed")
+        self._summaries[kind] = (
+            key,
+            brief.summary,
+            [item.detail for item in brief.email_highlights],
+        )
+        return BriefView(brief, "ready")
+
+    def item(self, item_id: int) -> Any:
+        """One stored item (StoredItem) by database id, or None."""
+        found = self.db.get_items_by_ids([item_id])
+        return found[0] if found else None
+
+    def item_link(self, item: Any) -> str | None:
+        """The item's Moodle page, if it has one on the configured Moodle site."""
+        from urllib.parse import urlparse
+
+        url = str((item.metadata or {}).get("url") or "")
+        home = urlparse(self.settings.moodle_base_url)
+        target = urlparse(url)
+        if target.scheme != "https" or target.netloc.lower() != home.netloc.lower():
+            return None
+        return url
+
+    def open_item_link(self, item_id: int) -> bool:
+        """Open the item's Moodle page in the system browser. False if it has none."""
+        item = self.item(item_id)
+        url = self.item_link(item) if item is not None else None
+        if url is None:
+            return False
+        self._link_opener(url)
+        return True
 
     def send_brief(self, kind: str) -> tuple[int, bool]:
         """Fresh ingestion if stale, then build, send, and record. Returns (id, delivered)."""

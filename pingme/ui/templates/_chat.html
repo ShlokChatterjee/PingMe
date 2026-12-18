@@ -1,0 +1,30 @@
+<section id="chat" class="chat">
+  {% if not has_llm %}
+  <div class="banner warn" role="status">
+    <strong>Chat needs a Claude API key.</strong>
+    PingMe answers questions about your courses with Claude. Add a key in
+    <a href="/settings">Settings</a> to turn chat on. Your briefs work without one.
+  </div>
+  {% else %}
+  <p class="muted">Ask about deadlines, announcements, emails or your workload. Answers come only from what PingMe has collected; numbers like <span class="cite">#12</span> open the item they came from.</p>
+  <ol class="chat-log">
+    {% for t in turns %}
+    <li class="turn">
+      <p class="question">{{ t.question }}</p>
+      <div class="answer">{{ t.answer }}</div>
+      {% if not t.complete %}<p class="muted">This answer may be incomplete.</p>{% endif %}
+    </li>
+    {% endfor %}
+  </ol>
+  {% if error %}<p class="notice error" role="alert">{{ error }}</p>{% endif %}
+  <form hx-post="/chat" hx-target="#chat" hx-swap="outerHTML" hx-indicator="#thinking" hx-disabled-elt="find button">
+    <label for="question" class="visually-hidden">Your question</label>
+    <textarea id="question" name="question" rows="2" maxlength="2000" placeholder="What's due this week?" required autofocus>{{ draft or "" }}</textarea>
+    <div class="actions">
+      <button type="submit" class="primary">Ask</button>
+      {% if turns %}<button type="button" hx-post="/chat/new" hx-target="#chat" hx-swap="outerHTML">New conversation</button>{% endif %}
+      <span id="thinking" class="working htmx-indicator">Thinking...</span>
+    </div>
+  </form>
+  {% endif %}
+</section>
