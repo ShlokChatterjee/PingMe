@@ -8,6 +8,8 @@ from pingme.cli import build_parser, main
 @pytest.fixture
 def cli_env(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
+    # The repository layout: ./config.yaml, ./data (see test_user_data.py for the rest).
+    monkeypatch.setenv("PINGME_DEV", "1")
     for var in (
         "MOODLE_ICS_URL",
         "GMAIL_ADDRESS",

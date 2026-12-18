@@ -1,10 +1,19 @@
-"""Settings: secrets from `.env`, everything else from an optional `config.yaml`.
+"""Settings for PingMe.
+
+Sources, lowest priority first:
+
+1. Built-in defaults, with every path inside the data folder (see `pingme.paths`).
+2. `settings.json` in the data folder: non-secret settings and the two email addresses.
+3. The OS keychain: the calendar URL, the Gmail app password, and the Claude key.
+4. `config.yaml` and `.env`: read in dev mode (`PINGME_DEV=1`) or when passed explicitly.
+5. The process environment (the five variables in SECRET_VARS).
 
 Secrets are never put in error messages: a missing variable is reported by name only.
 """
 
 from __future__ import annotations
 
+import json
 import os
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
@@ -13,6 +22,9 @@ from typing import Any
 
 import yaml
 from dotenv import dotenv_values
+
+from pingme.keychain import KEYCHAIN_VARS, get_secret
+from pingme.paths import SETTINGS_FILE, default_paths, dev_mode, resolve_data_dir
 
 SECRET_VARS = (
     "MOODLE_ICS_URL",
@@ -71,6 +83,7 @@ class Settings:
     llm_timeout_seconds: float = 20
 
     # Paths
+    data_dir: Path = field(default_factory=lambda: Path("data"))
     db_path: Path = field(default_factory=lambda: Path("data/pingme.db"))
     browser_state_path: Path = field(default_factory=lambda: Path("data/browser_state/moodle.json"))
     outlines_dir: Path = field(default_factory=lambda: Path("data/outlines"))
@@ -115,6 +128,24 @@ _YAML_FIELDS: dict[tuple[str, ...], str] = {
 
 _PATH_FIELDS = {"db_path", "browser_state_path", "outlines_dir", "log_file"}
 
+# settings.json key path -> variable. These two are addresses, not credentials.
+EMAIL_FIELDS: dict[tuple[str, ...], str] = {
+    ("email", "gmail_address"): "GMAIL_ADDRESS",
+    ("email", "briefing_recipient"): "BRIEFING_RECIPIENT",
+}
+
+SETTINGS_VERSION = 1
+
+
+class _Auto:
+    """Default for load_settings file arguments: read the file only in dev mode."""
+
+    def __repr__(self) -> str:
+        return "AUTO"
+
+
+AUTO: Any = _Auto()
+
 
 def _dig(data: Mapping[str, Any], path: tuple[str, ...]) -> Any:
     node: Any = data
@@ -128,7 +159,7 @@ def _dig(data: Mapping[str, Any], path: tuple[str, ...]) -> Any:
 _MISSING = object()
 
 
-def _coerce(name: str, value: Any, default: Any) -> Any:
+def _coerce(name: str, value: Any, default: Any, label: str = "config.yaml") -> Any:
     if name in _PATH_FIELDS:
         return Path(value) if value else None
     try:
@@ -140,49 +171,129 @@ def _coerce(name: str, value: Any, default: Any) -> Any:
             return float(value)
         return str(value)
     except (TypeError, ValueError) as exc:
-        raise ConfigError(f"config.yaml: '{name}' has an invalid value") from exc
+        raise ConfigError(f"{label}: '{name}' has an invalid value") from exc
+
+
+def read_settings_json(path: Path) -> dict[str, Any]:
+    """The contents of settings.json, or {} when it does not exist yet."""
+    if not path.is_file():
+        return {}
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (json.JSONDecodeError, UnicodeDecodeError) as exc:
+        raise ConfigError(f"{path} is not valid JSON") from exc
+    if not isinstance(data, dict):
+        raise ConfigError(f"{path} must hold a JSON object")
+    return data
+
+
+def write_settings_json(path: Path, data: Mapping[str, Any]) -> None:
+    """Replace settings.json in one step, so a crash never leaves half a file."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    payload = {"version": SETTINGS_VERSION, **{k: v for k, v in data.items() if k != "version"}}
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
+    os.replace(tmp, path)
+
+
+def update_settings_json(path: Path, updates: Mapping[tuple[str, ...], Any]) -> None:
+    """Set (or, with None, remove) values at nested key paths in settings.json."""
+    data = read_settings_json(path)
+    for keys, value in updates.items():
+        node = data
+        for key in keys[:-1]:
+            child = node.get(key)
+            if not isinstance(child, dict):
+                child = node[key] = {}
+            node = child
+        if value is None:
+            node.pop(keys[-1], None)
+        else:
+            node[keys[-1]] = value
+    write_settings_json(path, data)
+
+
+def _apply(
+    values: dict[str, Any],
+    data: Mapping[str, Any],
+    label: str,
+    base: Path | None = None,
+) -> None:
+    """Copy known settings from a parsed file into `values`.
+
+    Relative paths are resolved against `base` when given (settings.json lives in the
+    data folder); config.yaml paths stay relative to the working directory.
+    """
+    defaults = Settings()
+    for path, name in _YAML_FIELDS.items():
+        raw = _dig(data, path)
+        if raw is _MISSING:
+            continue
+        value = _coerce(name, raw, getattr(defaults, name), label)
+        if isinstance(value, Path) and base is not None and not value.is_absolute():
+            value = base / value
+        values[name] = value
+
+
+def _read_yaml(config_file: str | Path) -> Mapping[str, Any]:
+    try:
+        data = yaml.safe_load(Path(config_file).read_text(encoding="utf-8")) or {}
+    except yaml.YAMLError as exc:
+        raise ConfigError("config.yaml is not valid YAML") from exc
+    if not isinstance(data, Mapping):
+        raise ConfigError("config.yaml must be a mapping of settings")
+    return data
 
 
 def load_settings(
-    env_file: str | Path | None = ".env",
-    config_file: str | Path | None = "config.yaml",
+    env_file: str | Path | None = AUTO,
+    config_file: str | Path | None = AUTO,
     required: Iterable[str] = SECRET_VARS,
     environ: Mapping[str, str] | None = None,
+    data_dir: str | Path | None = None,
 ) -> Settings:
-    """Build Settings from `.env`, the environment, and `config.yaml`.
+    """Build Settings from the data folder, the keychain, and (in dev mode) the repo files.
 
-    `required` names the secrets the calling command needs; each one missing is
-    reported by variable name.
+    `env_file` and `config_file` default to `.env` and `config.yaml` in dev mode and to
+    nothing otherwise; pass a path to read one anyway, or None to skip it. `required`
+    names the secrets the calling command needs; each one missing is reported by name.
     """
-    env: dict[str, str] = {}
-    if env_file and Path(env_file).is_file():
-        env.update({k: v for k, v in dotenv_values(env_file).items() if v is not None})
     source = os.environ if environ is None else environ
+    dev = dev_mode(source)
+    if env_file is AUTO:
+        env_file = ".env" if dev else None
+    if config_file is AUTO:
+        config_file = "config.yaml" if dev else None
+    root = resolve_data_dir(data_dir, source)
+
+    values: dict[str, Any] = {"data_dir": root, **default_paths(root)}
+    stored = read_settings_json(root / SETTINGS_FILE)
+    _apply(values, stored, SETTINGS_FILE, base=root)
+    if config_file and Path(config_file).is_file():
+        _apply(values, _read_yaml(config_file), "config.yaml")
+
+    env: dict[str, str] = {}
+    for path, name in EMAIL_FIELDS.items():
+        raw = _dig(stored, path)
+        if isinstance(raw, str) and raw.strip():
+            env[name] = raw
+    if env_file and Path(env_file).is_file():
+        env.update({k: v for k, v in dotenv_values(env_file).items() if v})
     env.update({k: v for k, v in source.items() if k in SECRET_VARS and v})
+    for name in KEYCHAIN_VARS:
+        if not env.get(name, "").strip():
+            secret = get_secret(name)
+            if secret:
+                env[name] = secret
 
     missing = [name for name in required if not env.get(name, "").strip()]
     if missing:
-        raise ConfigError(
-            "Missing required setting(s): "
-            + ", ".join(missing)
-            + ". Add them to .env (see .env.example)."
-        )
+        hint = "Set each one with `pingme settings set NAME`"
+        if dev or env_file:
+            hint += ", or add it to .env (see .env.example)"
+        raise ConfigError("Missing required setting(s): " + ", ".join(missing) + ". " + hint + ".")
 
-    values: dict[str, Any] = {name.lower(): env.get(name, "").strip() for name in SECRET_VARS}
-
-    if config_file and Path(config_file).is_file():
-        try:
-            data = yaml.safe_load(Path(config_file).read_text(encoding="utf-8")) or {}
-        except yaml.YAMLError as exc:
-            raise ConfigError("config.yaml is not valid YAML") from exc
-        if not isinstance(data, Mapping):
-            raise ConfigError("config.yaml must be a mapping of settings")
-        defaults = Settings()
-        for path, name in _YAML_FIELDS.items():
-            raw = _dig(data, path)
-            if raw is not _MISSING:
-                values[name] = _coerce(name, raw, getattr(defaults, name))
-
+    values.update({name.lower(): env.get(name, "").strip() for name in SECRET_VARS})
     settings = Settings(**values)
     _validate(settings)
     return settings

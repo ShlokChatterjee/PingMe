@@ -5,7 +5,38 @@ from __future__ import annotations
 from collections.abc import Callable
 from typing import Any
 
+from keyring.backend import KeyringBackend
+from keyring.errors import KeyringLocked, PasswordDeleteError
+
 from pingme.intelligence.llm import ChatTurn, LLMError
+
+
+class FakeKeyring(KeyringBackend):
+    """An in-memory OS keychain. With `locked=True` every call fails like a locked one."""
+
+    priority = 1
+
+    def __init__(self, locked: bool = False) -> None:
+        super().__init__()
+        self.store: dict[tuple[str, str], str] = {}
+        self.locked = locked
+
+    def _guard(self) -> None:
+        if self.locked:
+            raise KeyringLocked("keychain is locked")
+
+    def get_password(self, service: str, username: str) -> str | None:
+        self._guard()
+        return self.store.get((service, username))
+
+    def set_password(self, service: str, username: str, password: str) -> None:
+        self._guard()
+        self.store[(service, username)] = password
+
+    def delete_password(self, service: str, username: str) -> None:
+        self._guard()
+        if self.store.pop((service, username), None) is None:
+            raise PasswordDeleteError(username)
 
 
 class FakeLLM:

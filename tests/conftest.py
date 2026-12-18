@@ -1,13 +1,36 @@
 from __future__ import annotations
 
+from collections.abc import Iterator
 from pathlib import Path
 
+import keyring
 import pytest
 
+from pingme import paths
 from pingme.clock import FixedClock
 from pingme.config import Settings
+from tests.fakes import FakeKeyring
 
 FIXTURES = Path(__file__).parent / "fixtures"
+
+
+@pytest.fixture(autouse=True)
+def isolated_user_data(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Path]:
+    """No test touches the real keychain or the real per-user data folder."""
+    user_data = tmp_path / "user-data"
+    monkeypatch.setattr(paths, "default_data_dir", lambda: user_data)
+    monkeypatch.delenv(paths.DEV_ENV, raising=False)
+    previous = keyring.get_keyring()
+    keyring.set_keyring(FakeKeyring())
+    yield user_data
+    keyring.set_keyring(previous)
+
+
+@pytest.fixture
+def fake_keyring() -> FakeKeyring:
+    backend = keyring.get_keyring()
+    assert isinstance(backend, FakeKeyring)
+    return backend
 
 
 @pytest.fixture
