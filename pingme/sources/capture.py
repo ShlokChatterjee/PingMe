@@ -32,6 +32,12 @@ PROFILE_ID_RE = re.compile(r"(/user/(?:view|profile)\.php\?(?:[^\"'\s<>]*?&(?:am
 WORD_RE = re.compile(r"[^\W\d_][\w'.-]*")
 INITIALS_RE = re.compile(r'(<span class="userinitials[^"]*"[^>]*>)[^<]{1,4}(</span>)')
 USER_ID_JSON_RE = re.compile(r'("user_?id"\s*:\s*)(\d+)', re.IGNORECASE)
+# The calendar feed token, and user ids in query strings and form fields.
+AUTHTOKEN_RE = re.compile(r"(authtoken(?:=|%3D|\"\s*value=\"))([A-Za-z0-9]+)", re.IGNORECASE)
+USER_ID_PARAM_RE = re.compile(
+    r"""((?:[?&]|&amp;|%26|%3F)userid(?:=|%3D)|name="userid"\s+value="|data-user-?id=")(\d+)""",
+    re.IGNORECASE,
+)
 # Text of these is always a person's name, whatever characters it contains.
 PROFILE_LINK_SELECTORS = (
     'a[href*="/user/view.php"]',
@@ -52,6 +58,7 @@ PAGE_KINDS = (
     ("/course/view.php", "course"),
     ("/mod/forum/view.php", "forum"),
     ("/user/index.php", "participants"),
+    ("/calendar/export.php", "calendar_export"),
 )
 
 
@@ -67,6 +74,7 @@ class CaptureResult:
     records: list[Recorded] = field(default_factory=list)
     scrape: MoodleScrape | None = None
     error: str | None = None
+    notes: list[str] = field(default_factory=list)
 
 
 class RecordingPage:
@@ -181,7 +189,9 @@ class Scrubber:
         text = self._replace_names(text)
         text = INITIALS_RE.sub(r"\1PP\2", text)
         text = EMAIL_RE.sub(self._email, text)
+        text = AUTHTOKEN_RE.sub(r"\1AUTHTOKEN", text)
         text = PROFILE_ID_RE.sub(lambda m: m.group(1) + self._user_id(m.group(2)), text)
+        text = USER_ID_PARAM_RE.sub(lambda m: m.group(1) + self._user_id(m.group(2)), text)
         return USER_ID_JSON_RE.sub(lambda m: m.group(1) + self._user_id(m.group(2)), text)
 
     def _replace_names(self, text: str) -> str:
@@ -248,6 +258,30 @@ def capture(page: MoodlePage, now: datetime, tz: str) -> CaptureResult:
     return result
 
 
+def capture_calendar_export(result: CaptureResult, browser: Any) -> None:
+    """Add the calendar export page, before and after "Get calendar URL", to a capture.
+
+    Problems are noted in the report; an expired session raises.
+    """
+    from pingme.sources.calendar_export import export_calendar
+
+    try:
+        export = export_calendar(browser)
+    except SessionExpiredError:
+        raise
+    except SourceError as exc:
+        result.notes.append(f"calendar export: {exc.reason}")
+        return
+    except Exception as exc:  # a diagnostic extra: never lose the rest of the capture
+        result.notes.append(f"calendar export failed ({type(exc).__name__})")
+        return
+    result.records.append(Recorded("calendar_export", "calendar_export.html", export.form_html))
+    result.records.append(
+        Recorded("calendar_export", "calendar_export_url.html", export.result_html)
+    )
+    result.notes.append("calendar export: address found (token scrubbed)")
+
+
 def report_lines(result: CaptureResult, scrubber: Scrubber) -> list[str]:
     lines = [f"Captured {len(result.records)} files."]
     if result.error:
@@ -267,6 +301,7 @@ def report_lines(result: CaptureResult, scrubber: Scrubber) -> list[str]:
             if course not in per_course:
                 lines.append(f"  {course}: no items; {len(teachers)} teacher(s)")
         lines.extend(f"  error: {e}" for e in scrape.errors)
+    lines.extend(result.notes)
     lines.append(
         f"Scrubbed {len(scrubber.names)} names, {len(scrubber.emails)} email addresses, "
         f"{len(scrubber.user_ids)} profile ids."

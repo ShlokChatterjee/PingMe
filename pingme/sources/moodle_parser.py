@@ -596,6 +596,13 @@ def _merge_assignments(
     return list(merged.values())
 
 
+def list_courses(page: MoodlePage) -> list[Course]:
+    """The student's current courses (signed-in session; raises SessionExpiredError)."""
+    page.goto(f"{page.base_url}/my/")
+    dashboard_html = page.html()
+    return _fetch_courses(page, parse_sesskey(dashboard_html), dashboard_html)
+
+
 def scrape_moodle(
     page: MoodlePage, now: datetime, tz: str = "America/Halifax", sel: Selectors | None = None
 ) -> MoodleScrape:
