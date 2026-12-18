@@ -357,7 +357,8 @@ pyproject.toml               # Package metadata and dependencies (pip install -e
 config.example.yaml          # Settings sections, as used by settings.json
 pingme/
 ├── __main__.py              # python -m pingme
-├── cli.py                   # run, ingest, brief, relogin, senders, allowlist, grades, chat
+├── cli.py                   # Thin command line over service.py
+├── service.py               # PingMeService: every operation, for the CLI and the desktop app
 ├── config.py                # Settings: settings.json, keychain, dev-mode .env/config.yaml
 ├── paths.py                 # Per-user data folder (platformdirs), --data-dir, dev mode
 ├── keychain.py              # Secrets in the OS keychain (keyring)
