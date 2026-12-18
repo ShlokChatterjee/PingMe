@@ -1,0 +1,14 @@
+{% extends "setup/_layout.html" %}
+{% block step %}
+<h1>First check</h1>
+<p>PingMe now reads Moodle, your calendar feed and email for the first time. This can take a minute or two.</p>
+<div id="first-check" hx-post="/setup/finish/run" hx-trigger="load" hx-swap="innerHTML" aria-live="polite"></div>
+<div class="actions">
+  {% if want_grades %}<a href="/setup/grades" class="button-link">Set up grade weights</a>{% endif %}
+  {% if want_senders %}<a href="/setup/senders" class="button-link">Set up professor email</a>{% endif %}
+</div>
+<div class="actions nav-actions">
+  <a href="/setup/extras">Back</a>
+  <button type="button" class="primary" hx-post="/setup/complete">Finish setup</button>
+</div>
+{% endblock %}

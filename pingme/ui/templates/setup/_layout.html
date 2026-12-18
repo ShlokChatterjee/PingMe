@@ -1,0 +1,7 @@
+{% extends "base.html" %}
+{% block content %}
+{% include "setup/_steps.html" %}
+<section class="card wizard">
+  {% block step %}{% endblock %}
+</section>
+{% endblock %}

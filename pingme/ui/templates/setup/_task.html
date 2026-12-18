@@ -1,0 +1,16 @@
+<div class="task" {% if task.running %}hx-get="/setup/task/{{ task.id }}" hx-trigger="every 1s" hx-swap="outerHTML"{% endif %}>
+  {% if task.steps %}
+  <ul class="progress">
+    {% for row in task.steps %}
+    <li class="{{ row.state }}"><span class="pill {{ {'done': 'valid', 'failed': 'expired', 'running': 'failing'}.get(row.state, 'unknown') }}">{{ {'done': 'Done', 'failed': 'Problem', 'running': 'Checking', 'waiting': 'Waiting'}.get(row.state, row.state) }}</span> {{ row.label }}{% if row.detail %} <span class="muted">({{ row.detail }})</span>{% endif %}</li>
+    {% endfor %}
+  </ul>
+  {% endif %}
+  {% if task.running %}
+  <p class="working" role="status">{{ task.message }}</p>
+  {% elif task.state == "failed" %}
+  <p class="notice error" role="alert">{{ task.error }}</p>
+  {% else %}
+  {% include "setup/_result_" ~ task.kind ~ ".html" %}
+  {% endif %}
+</div>

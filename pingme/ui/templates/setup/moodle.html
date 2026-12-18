@@ -1,0 +1,16 @@
+{% extends "setup/_layout.html" %}
+{% block step %}
+<h1>Sign in to Moodle</h1>
+<p>A browser window opens at UPEI Moodle. Sign in as usual and approve the Microsoft MFA prompt. The window closes by itself once your dashboard loads.</p>
+<div class="actions">
+  <button type="button" class="primary" hx-post="/setup/moodle/signin" hx-target="#moodle-task" hx-swap="innerHTML">Sign in to Moodle</button>
+  {% if session_saved %}
+  <button type="button" hx-post="/setup/moodle/check" hx-target="#moodle-task" hx-swap="innerHTML">Use my saved sign-in</button>
+  {% endif %}
+</div>
+<div id="moodle-task" aria-live="polite"></div>
+<div class="actions nav-actions">
+  <a href="/setup/welcome">Back</a>
+  <a href="/setup/calendar" class="button-link">Continue</a>
+</div>
+{% endblock %}

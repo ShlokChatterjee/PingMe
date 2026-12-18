@@ -1,0 +1,20 @@
+<div class="proposal">
+  {% if error %}<p class="notice error">{{ error }}</p>{% endif %}
+  {% if proposal.contacts_saved %}<p class="notice ok">Saved {{ proposal.contacts_saved }} teacher address(es) from the outline.</p>{% endif %}
+  {% if proposal.skip_reason %}
+  <p class="notice error">{{ course }}: {{ proposal.skip_reason }}</p>
+  {% else %}
+  <form hx-post="/setup/grades/confirm" hx-target="closest .proposal" hx-swap="outerHTML">
+    <input type="hidden" name="course" value="{{ course }}">
+    <p>Proposed breakdown from {{ proposal.source_name }}. Change any percentage (0 removes a part), then confirm.</p>
+    {% for comp in proposal.proposal.components %}
+    <div class="field">
+      <label for="pct-{{ loop.index }}">{{ comp.name }}{% if comp.count %} ({{ comp.count }}){% endif %}</label>
+      <input id="pct-{{ loop.index }}" name="pct::{{ comp.name }}" type="number" step="any" value="{{ '%.1f' | format(comp.weight * 100) }}">
+    </div>
+    {% endfor %}
+    <p class="muted">Total: {{ '%.1f' | format(proposal.proposal.total * 100) }}%{% if proposal.problem %}: {{ proposal.problem }}{% endif %}</p>
+    <button type="submit" class="primary">Confirm</button>
+  </form>
+  {% endif %}
+</div>

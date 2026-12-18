@@ -1,0 +1,6 @@
+{% if task.result %}
+<p class="notice ok" role="status">Signed in. PingMe found {{ task.result | length }} course(s):</p>
+<ul class="courses">{% for short, full in task.result %}<li><strong>{{ short }}</strong>{% if full and full != short %} <span class="muted">{{ full }}</span>{% endif %}</li>{% endfor %}</ul>
+{% else %}
+<p class="notice error" role="alert">Signed in, but no current courses were found. Check that you see your courses on the Moodle dashboard.</p>
+{% endif %}
