@@ -14,6 +14,8 @@ from pingme.config import (
     EMAIL_FIELDS,
     SECRET_VARS,
     ConfigError,
+    Settings,
+    check_value,
     load_settings,
     update_settings_json,
 )
@@ -82,6 +84,13 @@ def build_parser() -> argparse.ArgumentParser:
     chat = sub.add_parser("chat", help="ask questions about your courses")
     chat.add_argument("--redact", action="store_true", help="hide email bodies from the model")
 
+    app_cmd = sub.add_parser("app", help="open the PingMe window (Status and Settings)")
+    app_cmd.add_argument(
+        "--no-window",
+        action="store_true",
+        help="serve the window's page and print its address instead of opening a window",
+    )
+
     mig = sub.add_parser("migrate", help="import .env, config.yaml, and data/ from a folder")
     mig.add_argument(
         "--from", dest="source", help="folder holding the old setup (default: this folder)"
@@ -110,6 +119,7 @@ REQUIRED: dict[str, tuple[str, ...]] = {
     "grades": ("LLM_API_KEY",),
     "chat": ("LLM_API_KEY",),
     "settings": (),
+    "app": (),
 }
 
 
@@ -123,15 +133,19 @@ def make_app(args: argparse.Namespace) -> PingMeService:
         required = ()
     if args.command == "grades" and getattr(args, "action", "") == "show":
         required = ()
-    settings = load_settings(
-        args.env_file or AUTO, args.config or AUTO, required=required, data_dir=args.data_dir
-    )
+
+    def load(required: tuple[str, ...] = ()) -> Settings:
+        return load_settings(
+            args.env_file or AUTO, args.config or AUTO, required=required, data_dir=args.data_dir
+        )
+
+    settings = load(required)
     setup_logging(
         settings.secret_values(),
         level=logging.DEBUG if args.verbose else logging.INFO,
         log_file=settings.log_file,
     )
-    return PingMeService(settings)
+    return PingMeService(settings, settings_loader=load)
 
 
 def cmd_relogin(app: PingMeService, args: argparse.Namespace) -> int:
@@ -302,6 +316,12 @@ def cmd_run(app: PingMeService, args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_app(app: PingMeService, args: argparse.Namespace) -> int:
+    from pingme.ui.launcher import run_app
+
+    return run_app(app, open_window=not args.no_window)
+
+
 def cmd_chat(app: PingMeService, args: argparse.Namespace) -> int:
     from pingme.intelligence.chat_agent import chat_loop
 
@@ -375,7 +395,7 @@ def cmd_settings(app: PingMeService, args: argparse.Namespace) -> int:
     if not value:
         print("Nothing entered; unchanged.")
         return 1
-    _check_value(name, value)
+    check_value(name, value)
     if name in KEYCHAIN_VARS:
         set_secret(name, value)
         print(f"Saved {name} in {keychain_name()}.")
@@ -397,13 +417,6 @@ def _prompt(name: str) -> str:
     return input(f"{name}: ").strip()
 
 
-def _check_value(name: str, value: str) -> None:
-    if name in {"GMAIL_ADDRESS", "BRIEFING_RECIPIENT"} and "@" not in value:
-        raise ConfigError(f"{name} must be an email address")
-    if name == "MOODLE_ICS_URL" and not value.startswith("https://"):
-        raise ConfigError("MOODLE_ICS_URL must start with https://")
-
-
 COMMANDS: dict[str, Callable[[PingMeService, argparse.Namespace], int]] = {
     "relogin": cmd_relogin,
     "capture": cmd_capture,
@@ -415,6 +428,7 @@ COMMANDS: dict[str, Callable[[PingMeService, argparse.Namespace], int]] = {
     "brief": cmd_brief,
     "chat": cmd_chat,
     "settings": cmd_settings,
+    "app": cmd_app,
 }
 
 
