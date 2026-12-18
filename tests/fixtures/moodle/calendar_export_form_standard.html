@@ -1,0 +1,22 @@
+<!DOCTYPE html>
+<html><head><title>Export calendar</title>
+<script>M.cfg = {"wwwroot":"https:\/\/moodle.example.edu","sesskey":"Ab12Cd34Ef"};</script></head>
+<body>
+<form autocomplete="off" action="https://moodle.example.edu/calendar/export.php" method="post" accept-charset="utf-8" id="mform1" class="mform">
+  <input name="sesskey" type="hidden" value="Ab12Cd34Ef">
+  <input name="_qf__core_calendar_export_form" type="hidden" value="1">
+  <fieldset id="id_events">
+    <label><input type="radio" name="events[exportevents]" id="id_events_exportevents_all" value="all" checked> All</label>
+    <label><input type="radio" name="events[exportevents]" id="id_events_exportevents_courses" value="courses"> Events related to courses</label>
+    <label><input type="radio" name="events[exportevents]" id="id_events_exportevents_groups" value="groups"> Events related to groups</label>
+    <label><input type="radio" name="events[exportevents]" id="id_events_exportevents_user" value="user"> User events</label>
+  </fieldset>
+  <fieldset id="id_period">
+    <label><input type="radio" name="period[timeperiod]" id="id_period_timeperiod_weeknow" value="weeknow" checked> This week</label>
+    <label><input type="radio" name="period[timeperiod]" id="id_period_timeperiod_monthnow" value="monthnow"> This month</label>
+    <label><input type="radio" name="period[timeperiod]" id="id_period_timeperiod_recentupcoming" value="recentupcoming"> Recent and next 60 days</label>
+  </fieldset>
+  <input type="submit" class="btn btn-primary" name="export" id="id_export" value="Export">
+  <input type="submit" class="btn btn-secondary" name="generateurl" id="id_generateurl" value="Get calendar URL">
+</form>
+</body></html>

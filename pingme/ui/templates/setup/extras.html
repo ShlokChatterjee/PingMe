@@ -1,0 +1,26 @@
+{% extends "setup/_layout.html" %}
+{% block step %}
+<h1>Optional extras</h1>
+<p>Each of these is optional. You can set them up later in Settings.</p>
+<form hx-post="/setup/extras" hx-target="#extras-result" hx-swap="innerHTML">
+  <fieldset>
+    <legend>Claude API key</legend>
+    <p class="muted">Adds a written summary to each brief and turns on chat. Without it, briefs still arrive with everything listed.</p>
+    <div class="field">
+      <label for="llm_api_key">API key</label>
+      <input id="llm_api_key" name="llm_api_key" type="password" autocomplete="off" placeholder="{% if key_stored %}•••••••• stored{% else %}leave empty to skip{% endif %}">
+    </div>
+  </fieldset>
+  <fieldset>
+    <legend>After the first check</legend>
+    <label class="inline"><input type="checkbox" name="want_grades" value="1" {% if want_grades %}checked{% endif %}> Set up grade weights from my course outlines (needs the Claude key)</label>
+    <p class="muted">Ranks deadlines by how much they count toward your grade.</p>
+    <label class="inline"><input type="checkbox" name="want_senders" value="1" {% if want_senders %}checked{% endif %}> Set up professor email (an Outlook rule that forwards teachers' mail to the PingMe Gmail)</label>
+  </fieldset>
+  <div class="actions nav-actions">
+    <a href="/setup/schedule">Back</a>
+    <button type="submit" class="primary">Continue</button>
+  </div>
+</form>
+<div id="extras-result" aria-live="polite"></div>
+{% endblock %}

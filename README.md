@@ -51,6 +51,12 @@ decisions: [docs/plans/2026-12-15-001-feat-pingme-v1-plan.md](docs/plans/2026-12
 You need Python 3.11+, a computer with a screen for the Moodle login, and about
 twenty minutes.
 
+The easiest way is the setup wizard: install (step 1), then run
+`python -m pingme app`. On first run the window walks you through signing in to
+Moodle, connecting the calendar feed (generated for you), where briefs go with a
+test email, the schedule, optional extras, and a first check with a preview of
+your daily brief. The steps below do the same from the command line.
+
 ### 1. Install
 
 ```bash
@@ -85,7 +91,7 @@ for it (secrets without echoing) and saves it in the right place.
 
 ### 3. Moodle calendar feed
 
-In Moodle: **Calendar > Export calendar**, choose *All events* and a range of
+The setup wizard gets this address for you from your Moodle sign-in. By hand, in Moodle: **Calendar > Export calendar**, choose *All events* and a range of
 *Recent and next 60 days*, then **Get calendar URL**. Store it with
 `python -m pingme settings set MOODLE_ICS_URL`. It contains a private token, so treat it like a password; if it
 leaks, regenerate it in the same place.
@@ -176,7 +182,8 @@ python -m pingme app              # Status and Settings in a window
 python -m pingme app --no-window  # serve it and print a one-time address instead
 ```
 
-The window shows each source's last run and errors, the Moodle sign-in state, the
+The first time, the window opens the setup wizard; it reappears until you finish
+it. After that it shows each source's last run and errors, the Moodle sign-in state, the
 next brief times, and every setting (secrets are never shown). Settings can export
 your data to a zip in Downloads (without secrets or the Moodle sign-in) or delete
 everything PingMe stored. The page is served only on `127.0.0.1` with a secret that

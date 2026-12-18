@@ -31,6 +31,8 @@ from pingme.keychain import KeychainError, keychain_name
 from pingme.paths import dev_mode
 from pingme.service import PingMeService
 from pingme.ui import forms
+from pingme.ui.tasks import TaskRunner
+from pingme.ui.wizard import add_wizard
 
 log = logging.getLogger(__name__)
 
@@ -38,6 +40,7 @@ HERE = Path(__file__).parent
 TOKEN_COOKIE = "pingme_token"
 TOKEN_HEADER = "X-PingMe-Token"
 DELETE_CONFIRMATION = "DELETE"
+SETUP_OPEN_PATHS = ("/setup", "/static/", "/favicon.ico")
 
 SOURCE_LABELS = {
     "moodle": "Moodle pages",
@@ -53,6 +56,7 @@ def create_app(
     port: int,
     on_deleted: Callable[[], None] | None = None,
     export_dir: Path | None = None,
+    runner: TaskRunner | None = None,
 ) -> FastAPI:
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
     templates = Jinja2Templates(directory=str(HERE / "templates"))
@@ -87,6 +91,12 @@ def create_app(
         if service.deleted and request.url.path != "/static/style.css":
             removed = getattr(app.state, "removed", None)
             return templates.TemplateResponse(request, "deleted.html", {"removed": removed})
+        path = request.url.path
+        if not path.startswith(SETUP_OPEN_PATHS) and service.setup_needed():
+            # First run: everything leads to the setup wizard until it finishes.
+            if request.headers.get("HX-Request"):
+                return HTMLResponse("", headers={"HX-Redirect": "/setup"})
+            return RedirectResponse("/setup", status_code=303)
         response = await call_next(request)
         response.headers["Cache-Control"] = "no-store"
         response.headers["X-Frame-Options"] = "DENY"
@@ -234,6 +244,9 @@ def create_app(
             on_deleted()
         # A full page load: every later request shows the "deleted" page.
         return HTMLResponse("", headers={"HX-Redirect": "/status"})
+
+    app.state.runner = runner or TaskRunner()
+    add_wizard(app, service, page, app.state.runner)
 
     @app.exception_handler(404)
     async def not_found(request: Request, exc: Exception) -> Response:

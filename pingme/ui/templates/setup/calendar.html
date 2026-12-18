@@ -1,0 +1,27 @@
+{% extends "setup/_layout.html" %}
+{% block step %}
+<h1>Calendar feed</h1>
+<p>Moodle's calendar feed keeps due dates current even when your Moodle sign-in expires. PingMe can get its private address for you, for all events, recent and upcoming.</p>
+{% if connected %}<p class="notice ok">A calendar address is already stored.</p>{% endif %}
+<div class="actions">
+  <button type="button" class="primary" hx-post="/setup/calendar/auto" hx-target="#calendar-task" hx-swap="innerHTML">Get my calendar address</button>
+</div>
+<div id="calendar-task" aria-live="polite"></div>
+
+<details>
+  <summary>Paste it yourself instead</summary>
+  <p class="muted">In Moodle: Calendar, Export calendar, All events, Recent and next 60 days, Get calendar URL. Copy the address.</p>
+  <form hx-post="/setup/calendar/paste" hx-target="#calendar-paste-result" hx-swap="innerHTML">
+    <div class="field">
+      <label for="ics_url">Calendar address</label>
+      <input id="ics_url" name="ics_url" type="password" autocomplete="off" placeholder="https://moodle31.upei.ca/calendar/export_execute.php?...">
+    </div>
+    <div class="actions"><button type="submit">Save address</button></div>
+  </form>
+  <div id="calendar-paste-result" aria-live="polite"></div>
+</details>
+<div class="actions nav-actions">
+  <a href="/setup/moodle">Back</a>
+  <a href="/setup/email" class="button-link">Continue</a>
+</div>
+{% endblock %}

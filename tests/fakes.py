@@ -80,3 +80,76 @@ class FailingLLM(FakeLLM):
     def complete_json(self, **kwargs: Any) -> dict[str, Any]:
         self.json_calls.append(kwargs)
         raise LLMError("the Claude API timed out")
+
+
+class FakeMoodleBrowser:
+    """Stands in for a signed-in MoodleBrowser: serves pages by path, and plays the
+    calendar export form (radio buttons and "Get calendar URL").
+
+    `pages` maps a path ("/my/", "/calendar/export.php") to HTML. `after_submit` is
+    the page shown after "Get calendar URL" is clicked.
+    """
+
+    def __init__(
+        self,
+        pages: dict[str, str],
+        after_submit: str = "",
+        base_url: str = "https://moodle.example.edu",
+    ):
+        from urllib.parse import urlparse
+
+        self.base_url = base_url
+        self.pages = pages
+        self.after_submit = after_submit
+        self.visited: list[str] = []
+        self.checked: list[str] = []
+        self.clicked: list[str] = []
+        self.closed = False
+        self._current = ""
+        browser = self
+
+        class Locator:
+            def __init__(self, selector: str):
+                self.selector = selector
+
+            def count(self) -> int:
+                from bs4 import BeautifulSoup
+
+                soup = BeautifulSoup(browser.page.content(), "html.parser")
+                return len(soup.select(self.selector))
+
+            @property
+            def first(self) -> Locator:
+                return self
+
+            def check(self) -> None:
+                browser.checked.append(self.selector)
+
+            def click(self) -> None:
+                browser.clicked.append(self.selector)
+                browser._current = "__submitted__"
+
+        class Page:
+            def content(self) -> str:
+                if browser._current == "__submitted__":
+                    return browser.after_submit
+                return browser.pages.get(browser._current, "<html></html>")
+
+            def locator(self, selector: str) -> Locator:
+                return Locator(selector)
+
+            def expect_navigation(self):
+                import contextlib
+
+                return contextlib.nullcontext()
+
+        self._urlparse = urlparse
+        self.page = Page()
+
+    def goto(self, url: str) -> str:
+        self.visited.append(url)
+        self._current = self._urlparse(url).path
+        return url
+
+    def close(self) -> None:
+        self.closed = True
