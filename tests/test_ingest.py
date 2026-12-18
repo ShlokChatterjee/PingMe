@@ -227,3 +227,34 @@ def test_overlapping_runs_do_not_ingest_twice(db, settings, clock):
     worker.join(5)
     assert all(r.skipped == "another ingestion was still running" for r in busy.results)
     assert db.get_source_status("gmail").cursor == "7:10"
+
+
+def test_progress_reports_each_source_start_and_end(db, settings, clock):
+    mail = FakeMail(AuthError("gmail", "Gmail rejected the app password"))
+    events = []
+    result = make(db, settings, clock, mail=mail).run(
+        progress=lambda source, outcome: events.append((source, outcome))
+    )
+    assert [(s, o is None) for s, o in events] == [
+        ("moodle_ics", True),
+        ("moodle_ics", False),
+        ("gmail", True),
+        ("gmail", False),
+        ("moodle", True),
+        ("moodle", False),
+    ]
+    assert events[3][1].error == "Gmail rejected the app password"
+    assert [o for _, o in events if o is not None] == result.results
+
+
+def test_progress_reports_skipped_sources_and_survives_a_broken_callback(db, settings, clock):
+    events = []
+    make(db, settings, clock).run(
+        deadline=time.monotonic() - 1, progress=lambda s, o: events.append(o.skipped)
+    )
+    assert events == ["time budget used up"] * 3
+
+    def broken(source, outcome):
+        raise RuntimeError("display gone")
+
+    assert make(db, settings, clock).run(progress=broken).by_source("moodle").new == 1
