@@ -304,6 +304,14 @@ def load_settings(
     return settings
 
 
+def check_value(name: str, value: str) -> None:
+    """Reject an obviously wrong value for one of the SECRET_VARS before storing it."""
+    if name in {"GMAIL_ADDRESS", "BRIEFING_RECIPIENT"} and "@" not in value:
+        raise ConfigError(f"{name} must be an email address")
+    if name == "MOODLE_ICS_URL" and not value.startswith("https://"):
+        raise ConfigError("MOODLE_ICS_URL must start with https://")
+
+
 def _validate(settings: Settings) -> None:
     from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 

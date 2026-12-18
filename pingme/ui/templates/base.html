@@ -1,0 +1,23 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="htmx-config" content='{"includeIndicatorStyles": false, "allowEval": false}'>
+  <title>PingMe</title>
+  <link rel="stylesheet" href="/static/style.css">
+  <script src="/static/htmx.min.js" defer></script>
+</head>
+<body hx-headers='{"X-PingMe-Token": "{{ token }}"}'>
+  <header class="topbar">
+    <span class="brand">PingMe</span>
+    <nav aria-label="Main">
+      <a href="/status" {% if active == "status" %}aria-current="page"{% endif %}>Status</a>
+      <a href="/settings" {% if active == "settings" %}aria-current="page"{% endif %}>Settings</a>
+    </nav>
+  </header>
+  <main>
+    {% block content %}{% endblock %}
+  </main>
+</body>
+</html>

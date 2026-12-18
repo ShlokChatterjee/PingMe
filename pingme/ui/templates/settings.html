@@ -1,0 +1,23 @@
+{% extends "base.html" %}
+{% block content %}
+<h1>Settings</h1>
+{% include "_settings_form.html" %}
+
+<section class="card">
+  <h2>Your data</h2>
+  <p>PingMe keeps everything in <code>{{ data_dir }}</code>. Secrets are in {{ keychain }}.</p>
+  <h3>Export</h3>
+  <p class="muted">A zip of the database, settings, outlines and log, saved to your Downloads folder. Secrets and your Moodle sign-in are not included.</p>
+  <button type="button" hx-post="/settings/export" hx-target="#export-result" hx-swap="innerHTML">Export data</button>
+  <div id="export-result" aria-live="polite"></div>
+
+  <h3>Delete all data</h3>
+  <p>This removes PingMe's database, settings, saved Moodle sign-in, outlines, captures and log from <code>{{ data_dir }}</code>, and its secrets from {{ keychain }}. It cannot be undone. PingMe closes afterwards.</p>
+  <form hx-post="/settings/delete" hx-target="#delete-result" hx-swap="innerHTML" class="danger-zone">
+    <label for="confirm">Type {{ confirmation }} to confirm</label>
+    <input id="confirm" name="confirm" autocomplete="off" required>
+    <button type="submit" class="danger">Delete all data</button>
+  </form>
+  <div id="delete-result" aria-live="polite"></div>
+</section>
+{% endblock %}

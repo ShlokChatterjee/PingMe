@@ -169,6 +169,19 @@ python -m pingme run                     # start the scheduler
 Before each brief, if the last ingestion is more than an hour old, it runs a fresh
 one (with a 5-minute limit).
 
+## Desktop window
+
+```bash
+python -m pingme app              # Status and Settings in a window
+python -m pingme app --no-window  # serve it and print a one-time address instead
+```
+
+The window shows each source's last run and errors, the Moodle sign-in state, the
+next brief times, and every setting (secrets are never shown). Settings can export
+your data to a zip in Downloads (without secrets or the Moodle sign-in) or delete
+everything PingMe stored. The page is served only on `127.0.0.1` with a secret that
+changes every launch.
+
 ## Chat
 
 ```bash
