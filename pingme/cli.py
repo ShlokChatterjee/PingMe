@@ -11,8 +11,18 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from pingme.clock import Clock, SystemClock
-from pingme.config import SECRET_VARS, ConfigError, Settings, load_settings
+from pingme.config import (
+    AUTO,
+    EMAIL_FIELDS,
+    SECRET_VARS,
+    ConfigError,
+    Settings,
+    load_settings,
+    update_settings_json,
+)
+from pingme.keychain import KEYCHAIN_VARS, KeychainError, delete_secret, keychain_name, set_secret
 from pingme.logging_setup import setup_logging
+from pingme.paths import DEV_ENV, SETTINGS_FILE, dev_mode, resolve_data_dir
 from pingme.sources.errors import SourceError
 from pingme.storage.database import Database
 
@@ -22,8 +32,18 @@ def build_parser() -> argparse.ArgumentParser:
         prog="pingme",
         description="PingMe: Moodle and course-email briefs for one UPEI student.",
     )
-    parser.add_argument("--env-file", default=".env", help="path to the .env file")
-    parser.add_argument("--config", default="config.yaml", help="path to config.yaml")
+    parser.add_argument(
+        "--data-dir",
+        help="folder for PingMe's database, session, and settings "
+        f"(default: your user data folder, or ./data with {DEV_ENV}=1)",
+    )
+    parser.add_argument(
+        "--env-file", help=f"also read secrets from this .env (default with {DEV_ENV}=1: .env)"
+    )
+    parser.add_argument(
+        "--config",
+        help=f"also read settings from this config.yaml (default with {DEV_ENV}=1: config.yaml)",
+    )
     parser.add_argument("-v", "--verbose", action="store_true", help="debug logging")
     sub = parser.add_subparsers(dest="command", metavar="COMMAND", required=True)
 
@@ -40,7 +60,9 @@ def build_parser() -> argparse.ArgumentParser:
     relogin.add_argument("--output", help="where to save the session file")
 
     cap = sub.add_parser("capture", help="save scrubbed Moodle pages for parser fixtures")
-    cap.add_argument("--output", help="folder to write to (default: data/captures/<time>)")
+    cap.add_argument(
+        "--output", help="folder to write to (default: captures/<time> in the data folder)"
+    )
 
     sub.add_parser("senders", help="print the sender list for the Outlook redirect rule")
 
@@ -62,6 +84,19 @@ def build_parser() -> argparse.ArgumentParser:
 
     chat = sub.add_parser("chat", help="ask questions about your courses")
     chat.add_argument("--redact", action="store_true", help="hide email bodies from the model")
+
+    mig = sub.add_parser("migrate", help="import .env, config.yaml, and data/ from a folder")
+    mig.add_argument(
+        "--from", dest="source", help="folder holding the old setup (default: this folder)"
+    )
+
+    sett = sub.add_parser("settings", help="show or change secrets and email addresses")
+    sett_sub = sett.add_subparsers(dest="action", metavar="ACTION", required=True)
+    sett_sub.add_parser("show", help="show where PingMe keeps its data and what is set")
+    sset = sett_sub.add_parser("set", help="store a value (secrets go to the OS keychain)")
+    sset.add_argument("name", choices=SECRET_VARS)
+    sunset = sett_sub.add_parser("unset", help="remove a stored value")
+    sunset.add_argument("name", choices=SECRET_VARS)
     return parser
 
 
@@ -77,6 +112,7 @@ REQUIRED: dict[str, tuple[str, ...]] = {
     "allowlist": (),
     "grades": ("LLM_API_KEY",),
     "chat": ("LLM_API_KEY",),
+    "settings": (),
 }
 
 
@@ -93,7 +129,9 @@ def make_app(args: argparse.Namespace) -> App:
         required = ()
     if args.command == "grades" and getattr(args, "action", "") == "show":
         required = ()
-    settings = load_settings(args.env_file, args.config, required=required)
+    settings = load_settings(
+        args.env_file or AUTO, args.config or AUTO, required=required, data_dir=args.data_dir
+    )
     setup_logging(
         settings.secret_values(),
         level=logging.DEBUG if args.verbose else logging.INFO,
@@ -135,7 +173,7 @@ def cmd_capture(app: App, args: argparse.Namespace) -> int:
 
     now = app.clock.now()
     stamp = now.astimezone().strftime("%Y%m%d-%H%M%S")
-    out_dir = Path(args.output) if args.output else app.settings.db_path.parent / "captures" / stamp
+    out_dir = Path(args.output) if args.output else app.settings.data_dir / "captures" / stamp
     print("Reading Moodle with the saved session (this takes a minute or two)...")
     try:
         with MoodleBrowser(app.settings.moodle_base_url, app.settings.browser_state_path) as b:
@@ -399,6 +437,98 @@ def cmd_chat(app: App, args: argparse.Namespace) -> int:
     return 0
 
 
+def maybe_migrate(args: argparse.Namespace) -> None:
+    """On the first run outside dev mode, import an old setup from this folder."""
+    from pingme.migration import migrate, needs_migration
+
+    if dev_mode() or args.env_file or args.config:
+        return
+    data_dir = resolve_data_dir(args.data_dir)
+    if needs_migration(data_dir, Path.cwd()):
+        print(migrate(data_dir, Path.cwd()).render(), file=sys.stderr)
+        print(file=sys.stderr)
+
+
+def cmd_migrate(args: argparse.Namespace) -> int:
+    from pingme.migration import legacy_files, migrate
+
+    source = Path(args.source) if args.source else Path.cwd()
+    if dev_mode() and not args.data_dir:
+        raise ConfigError(
+            f"{DEV_ENV}=1 keeps PingMe's data in ./data, so there is nowhere to move it. "
+            f"Unset {DEV_ENV} or pass --data-dir."
+        )
+    if not legacy_files(source):
+        print(f"No .env, config.yaml, or data/ found in {source.resolve()}.")
+        return 1
+    print(migrate(resolve_data_dir(args.data_dir), source).render())
+    return 0
+
+
+def _settings_file(args: argparse.Namespace) -> Path:
+    return resolve_data_dir(args.data_dir) / SETTINGS_FILE
+
+
+def cmd_settings(app: App, args: argparse.Namespace) -> int:
+    settings = app.settings
+    if args.action == "show":
+        print(f"Data folder:  {settings.data_dir.resolve()}")
+        print(f"Settings:     {(settings.data_dir / SETTINGS_FILE).resolve()}")
+        print(f"Keychain:     {keychain_name()}")
+        if dev_mode():
+            print(f"Dev mode:     {DEV_ENV}=1 (.env and config.yaml are read too)")
+        for name in SECRET_VARS:
+            value = getattr(settings, name.lower())
+            if name in KEYCHAIN_VARS:
+                shown = "stored" if value else "not set"
+            else:
+                shown = value or "not set"
+            print(f"  {name:<20} {shown}")
+        return 0
+
+    name = args.name
+    if args.action == "unset":
+        if name in KEYCHAIN_VARS:
+            removed = delete_secret(name)
+        else:
+            update_settings_json(_settings_file(args), {_email_key(name): None})
+            removed = True
+        print(f"Removed {name}." if removed else f"{name} was not stored.")
+        return 0
+
+    value = _prompt(name)
+    if not value:
+        print("Nothing entered; unchanged.")
+        return 1
+    _check_value(name, value)
+    if name in KEYCHAIN_VARS:
+        set_secret(name, value)
+        print(f"Saved {name} in {keychain_name()}.")
+    else:
+        update_settings_json(_settings_file(args), {_email_key(name): value})
+        print(f"Saved {name} in {SETTINGS_FILE}.")
+    return 0
+
+
+def _email_key(name: str) -> tuple[str, ...]:
+    return next(keys for keys, var in EMAIL_FIELDS.items() if var == name)
+
+
+def _prompt(name: str) -> str:
+    if name in KEYCHAIN_VARS:
+        import getpass
+
+        return getpass.getpass(f"{name} (input hidden): ").strip()
+    return input(f"{name}: ").strip()
+
+
+def _check_value(name: str, value: str) -> None:
+    if name in {"GMAIL_ADDRESS", "BRIEFING_RECIPIENT"} and "@" not in value:
+        raise ConfigError(f"{name} must be an email address")
+    if name == "MOODLE_ICS_URL" and not value.startswith("https://"):
+        raise ConfigError("MOODLE_ICS_URL must start with https://")
+
+
 COMMANDS: dict[str, Callable[[App, argparse.Namespace], int]] = {
     "relogin": cmd_relogin,
     "capture": cmd_capture,
@@ -409,16 +539,19 @@ COMMANDS: dict[str, Callable[[App, argparse.Namespace], int]] = {
     "ingest": cmd_ingest,
     "brief": cmd_brief,
     "chat": cmd_chat,
+    "settings": cmd_settings,
 }
 
 
 def main(argv: Sequence[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
-    handler = COMMANDS[args.command]
     try:
+        if args.command == "migrate":
+            return cmd_migrate(args)
+        maybe_migrate(args)
         app = make_app(args)
-        return handler(app, args)
-    except ConfigError as exc:
+        return COMMANDS[args.command](app, args)
+    except (ConfigError, KeychainError) as exc:
         print(f"Configuration problem: {exc}", file=sys.stderr)
         return 2
     except SourceError as exc:
