@@ -49,3 +49,15 @@ def setup_logging(
     # Third-party request logs can include full URLs (the .ics URL embeds a token).
     for noisy in ("httpx", "httpcore", "anthropic", "apscheduler.executors.default"):
         logging.getLogger(noisy).setLevel(logging.WARNING)
+
+
+def close_file_logs(folder: Path) -> None:
+    """Close log files inside `folder`, so they can be deleted (Windows locks open files)."""
+    root = logging.getLogger()
+    target = Path(folder).resolve()
+    for handler in list(root.handlers):
+        if isinstance(handler, logging.FileHandler):
+            path = Path(handler.baseFilename).resolve()
+            if path == target or target in path.parents:
+                root.removeHandler(handler)
+                handler.close()

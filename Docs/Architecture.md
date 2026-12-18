@@ -359,6 +359,12 @@ pingme/
 ├── __main__.py              # python -m pingme
 ├── cli.py                   # Thin command line over service.py
 ├── service.py               # PingMeService: every operation, for the CLI and the desktop app
+├── ui/                      # Desktop window: FastAPI on 127.0.0.1 + pywebview, Jinja + htmx
+│   ├── server.py            # Routes, per-launch token, Status and Settings screens
+│   ├── forms.py             # Settings fields and form parsing
+│   ├── launcher.py          # Free-port uvicorn thread and the native window
+│   ├── templates/           # Server-rendered pages and htmx partials
+│   └── static/              # style.css, vendored htmx.min.js (0BSD)
 ├── config.py                # Settings: settings.json, keychain, dev-mode .env/config.yaml
 ├── paths.py                 # Per-user data folder (platformdirs), --data-dir, dev mode
 ├── keychain.py              # Secrets in the OS keychain (keyring)

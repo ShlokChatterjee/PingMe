@@ -360,7 +360,8 @@ def test_status_summary_before_anything_ran(service):
     assert all(not s.known for s in status.sources)
     assert status.last_ingestion_at is None
     assert status.last_delivered == {"daily": None, "weekly": None}
-    assert not status.scheduler_running and not status.needs_sign_in
+    assert not status.scheduler_running
+    assert status.needs_sign_in and status.moodle_session == "never"  # no session saved
     assert status.llm_configured and status.email_configured
     # Monday Dec 14, 12:00 Halifax: next daily is Tuesday 07:00, weekly Sunday 19:00.
     daily, weekly = status.next_runs["daily_brief"], status.next_runs["weekly_brief"]

@@ -9,7 +9,14 @@ none of them holds business logic. Nothing here prompts or prints: interactive s
 from __future__ import annotations
 
 import logging
+import os
+import shutil
+import sqlite3
+import subprocess
+import sys
+import tempfile
 import threading
+import zipfile
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -17,7 +24,15 @@ from pathlib import Path
 from typing import Any
 
 from pingme.clock import Clock, SystemClock
-from pingme.config import ConfigError, Settings
+from pingme.config import (
+    ConfigError,
+    Settings,
+    read_settings_json,
+    update_settings_json,
+    write_settings_json,
+)
+from pingme.keychain import KEYCHAIN_VARS, delete_secret, set_secret
+from pingme.paths import SETTINGS_FILE
 from pingme.storage.database import Database
 from pingme.storage.models import SOURCES, Briefing, SourceStatus
 
@@ -25,6 +40,32 @@ log = logging.getLogger(__name__)
 
 # (base_url, output path, browser preference) -> True once a logged-in page was saved
 LoginFlow = Callable[[str, Path, str], bool]
+
+# Everything PingMe writes in its data folder. Delete-all removes only these, so a
+# --data-dir that also holds other files keeps them.
+DATA_ENTRIES = (
+    "pingme.db",
+    "pingme.db-wal",
+    "pingme.db-shm",
+    "pingme.db-journal",
+    SETTINGS_FILE,
+    SETTINGS_FILE + ".tmp",
+    "browser_state",
+    "outlines",
+    "captures",
+)
+# Left out of exports: the saved Moodle session is a live credential.
+EXPORT_EXCLUDED = ("browser_state",)
+
+
+def open_folder(path: Path) -> None:
+    """Show a folder in the system file manager."""
+    if sys.platform == "win32":
+        os.startfile(path)  # noqa: S606 - a local folder chosen by PingMe
+    elif sys.platform == "darwin":
+        subprocess.run(["open", str(path)], check=False)
+    else:
+        subprocess.run(["xdg-open", str(path)], check=False)
 
 
 # -- results -----------------------------------------------------------------------
@@ -77,10 +118,21 @@ class StatusSummary:
     scheduler_running: bool
     llm_configured: bool
     email_configured: bool
+    moodle_session_saved: bool = False
+    log_folder: Path | None = None
 
     @property
     def needs_sign_in(self) -> bool:
+        if not self.moodle_session_saved:
+            return True
         return any(s.source == "moodle" and s.state == "expired" for s in self.sources)
+
+    @property
+    def moodle_session(self) -> str:
+        """ "signed_in", "expired", or "never" (no session saved yet)."""
+        if not self.moodle_session_saved:
+            return "never"
+        return "expired" if self.needs_sign_in else "signed_in"
 
 
 # -- the service -------------------------------------------------------------------
@@ -97,6 +149,8 @@ class PingMeService:
         ingestor: Any = None,
         login_flow: LoginFlow | None = None,
         browser_factory: Callable[[], Any] | None = None,
+        settings_loader: Callable[[], Settings] | None = None,
+        opener: Callable[[Path], None] | None = None,
     ):
         self.settings = settings
         if db is None:
@@ -109,6 +163,13 @@ class PingMeService:
         self._ingestor = ingestor
         self._login_flow = login_flow
         self._browser_factory = browser_factory
+        self._settings_loader = settings_loader
+        self._opener = opener or open_folder
+        # Clients built from the settings are rebuilt when the settings change;
+        # ones passed in (tests) are kept.
+        given = {"_llm": llm, "_sender": sender, "_ingestor": ingestor}
+        self._rebuild = [name for name, value in given.items() if value is None]
+        self.deleted = False
         self._browser: Any = None
         self._scheduler: Any = None
         self._stop = threading.Event()
@@ -384,6 +445,8 @@ class PingMeService:
                 and self.settings.gmail_app_password
                 and self.settings.briefing_recipient
             ),
+            moodle_session_saved=self.settings.browser_state_path.is_file(),
+            log_folder=self.log_folder,
         )
 
     def next_runs(self) -> dict[str, datetime | None]:
@@ -405,6 +468,146 @@ class PingMeService:
             "daily_brief": daily.get_next_fire_time(None, now),
             "weekly_brief": weekly.get_next_fire_time(None, now),
         }
+
+    # -- settings and data ---------------------------------------------------------------
+
+    def secret_status(self) -> dict[str, bool]:
+        """Which secrets are set. Never the values."""
+        return {name: bool(getattr(self.settings, name.lower())) for name in KEYCHAIN_VARS}
+
+    @property
+    def settings_file(self) -> Path:
+        return self.settings.data_dir / SETTINGS_FILE
+
+    def reload_settings(self) -> Settings:
+        """Load the settings again and rebuild what depends on them."""
+        if self._settings_loader is None:
+            raise ConfigError("PingMe was started without a way to reload its settings.")
+        new = self._settings_loader()
+        running = self.scheduler_running
+        if running:
+            self._scheduler.shutdown(wait=True)
+            self._scheduler = None
+        self.settings = new
+        for name in self._rebuild:
+            setattr(self, name, None)
+        if running:
+            self.start_scheduler()
+        return new
+
+    def update_settings(self, changes: Mapping[tuple[str, ...], Any]) -> Settings:
+        """Write changes to settings.json and apply them; invalid changes are rolled back.
+
+        Keys are settings.json paths such as ("briefs", "daily_time"); None removes a value.
+        """
+        path = self.settings_file
+        existed = path.is_file()
+        before = read_settings_json(path)
+        update_settings_json(path, changes)
+        try:
+            return self.reload_settings()
+        except ConfigError:
+            if existed:
+                write_settings_json(path, before)
+            else:
+                path.unlink(missing_ok=True)
+            raise
+
+    def set_secret(self, name: str, value: str) -> None:
+        """Store a secret in the OS keychain and apply it."""
+        set_secret(name, value)
+        if self._settings_loader is not None:
+            self.reload_settings()
+
+    def clear_secret(self, name: str) -> bool:
+        removed = delete_secret(name)
+        if self._settings_loader is not None:
+            self.reload_settings()
+        return removed
+
+    @property
+    def log_folder(self) -> Path:
+        log_file = self.settings.log_file
+        return log_file.parent if log_file is not None else self.settings.data_dir
+
+    def open_log_folder(self) -> Path:
+        folder = self.log_folder
+        folder.mkdir(parents=True, exist_ok=True)
+        self._opener(folder)
+        return folder
+
+    def open_folder(self, folder: Path) -> None:
+        self._opener(folder)
+
+    def export_data(self, dest_dir: Path | None = None) -> Path:
+        """Zip the data folder (without the Moodle session) and return the zip's path.
+
+        The database is copied with SQLite's backup API, so a live database exports
+        consistently.
+        """
+        if dest_dir is None:
+            import platformdirs
+
+            dest_dir = Path(platformdirs.user_downloads_dir())
+        dest_dir.mkdir(parents=True, exist_ok=True)
+        stamp = to_local_stamp(self.clock.now(), self.settings.timezone)
+        target = dest_dir / f"pingme-export-{stamp}.zip"
+        root = self.settings.data_dir
+        with (
+            tempfile.TemporaryDirectory() as tmp,
+            zipfile.ZipFile(target, "w", zipfile.ZIP_DEFLATED) as archive,
+        ):
+            if self.settings.db_path.is_file():
+                copy = Path(tmp) / "pingme.db"
+                with sqlite3.connect(self.settings.db_path) as src, sqlite3.connect(copy) as dst:
+                    src.backup(dst)
+                src.close()
+                dst.close()
+                archive.write(copy, "pingme.db")
+            for path in sorted(root.rglob("*")) if root.is_dir() else []:
+                relative = path.relative_to(root)
+                if (
+                    not path.is_file()
+                    or path.resolve() == target.resolve()
+                    or relative.parts[0] in EXPORT_EXCLUDED
+                    or relative.name.startswith("pingme.db")
+                ):
+                    continue
+                archive.write(path, relative.as_posix())
+        return target
+
+    def delete_all_data(self) -> list[str]:
+        """Remove PingMe's files, its keychain secrets, and stop everything.
+
+        Only PingMe's own entries in the data folder are removed. Returns what went.
+        After this the service is unusable; the app closes.
+        """
+        from pingme.logging_setup import close_file_logs
+
+        root = self.settings.data_dir.resolve()
+        if root == Path.home().resolve() or root == Path(root.anchor):
+            raise ConfigError(f"Refusing to delete from {root}: not a PingMe data folder.")
+        self.stop()
+        close_file_logs(root)
+        removed: list[str] = []
+        for name in KEYCHAIN_VARS:
+            if delete_secret(name):
+                removed.append(f"{name} (keychain)")
+        log_names = {self.settings.log_file.name} if self.settings.log_file else set()
+        for path in sorted(root.iterdir()) if root.is_dir() else []:
+            is_log = any(path.name.startswith(n) for n in log_names)
+            if path.name not in DATA_ENTRIES and not is_log:
+                continue
+            if path.is_dir():
+                shutil.rmtree(path)
+            else:
+                path.unlink()
+            removed.append(path.name)
+        if root.is_dir() and not any(root.iterdir()):
+            root.rmdir()
+        self.deleted = True
+        log.info("deleted all PingMe data: %s", ", ".join(removed) or "nothing")
+        return removed
 
     # -- background scheduler ---------------------------------------------------------
 
@@ -461,3 +664,9 @@ class PingMeService:
         if self._scheduler is not None and self._scheduler.running:
             self._scheduler.shutdown(wait=True)
         self.close_browser()
+
+
+def to_local_stamp(now: datetime, tz: str) -> str:
+    from pingme.clock import to_local
+
+    return to_local(now, tz).strftime("%Y%m%d-%H%M%S")

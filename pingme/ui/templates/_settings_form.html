@@ -1,0 +1,46 @@
+<form id="settings-form" hx-post="/settings" hx-target="#settings-form" hx-swap="outerHTML" class="card" novalidate>
+  {% if notice %}<p class="notice {{ notice[0] }}" role="status">{{ notice[1] }}</p>{% endif %}
+  {% if dev_mode %}<p class="banner warn">Dev mode (PINGME_DEV=1): values in .env and config.yaml override what you save here.</p>{% endif %}
+
+  <fieldset>
+    <legend>Secrets</legend>
+    <p class="muted">Stored in {{ keychain }}. Leave a field empty to keep the stored value.</p>
+    {% for s in secrets %}
+    <div class="field">
+      <label for="secret_{{ s.name }}">{{ s.label }}</label>
+      <input id="secret_{{ s.name }}" name="secret_{{ s.name }}" type="password" autocomplete="off"
+             placeholder="{% if s.stored %}•••••••• stored{% else %}not set{% endif %}"
+             {% if errors.get(s.name) %}aria-invalid="true" aria-describedby="err_{{ s.name }}"{% endif %}>
+      {% if s.stored %}<label class="inline"><input type="checkbox" name="clear_{{ s.name }}" value="1"> Remove</label>{% endif %}
+      {% if errors.get(s.name) %}<p class="error-text" id="err_{{ s.name }}">{{ errors[s.name] }}</p>{% endif %}
+    </div>
+    {% endfor %}
+  </fieldset>
+
+  {% for section in sections %}
+  <fieldset>
+    <legend>{{ section.title }}</legend>
+    {% for f in section.fields %}
+    {% set current = (form[f.name] if form is defined and f.name in form else values[f.name]) %}
+    <div class="field">
+      <label for="{{ f.name }}">{{ f.label }}</label>
+      {% if f.kind == "select" %}
+      <select id="{{ f.name }}" name="{{ f.name }}">
+        {% for choice in f.choices %}<option value="{{ choice }}" {% if choice == current %}selected{% endif %}>{{ choice }}</option>{% endfor %}
+      </select>
+      {% else %}
+      <input id="{{ f.name }}" name="{{ f.name }}" value="{{ current }}"
+             type="{% if f.kind in ('int', 'float') %}number{% elif f.kind in ('email', 'url', 'time') %}{{ f.kind }}{% else %}text{% endif %}"
+             {% if f.kind in ('int', 'float') %}step="{{ '1' if f.kind == 'int' else 'any' }}"{% endif %}
+             {% if errors.get(f.name) %}aria-invalid="true" aria-describedby="err_{{ f.name }}"{% endif %}>
+      {% endif %}
+      {% if f.help %}<p class="muted">{{ f.help }}</p>{% endif %}
+      {% if errors.get(f.name) %}<p class="error-text" id="err_{{ f.name }}">{{ errors[f.name] }}</p>{% endif %}
+    </div>
+    {% endfor %}
+  </fieldset>
+  {% endfor %}
+
+  <p class="muted">Saved to <code>{{ settings_file }}</code>. Clear a field to go back to its default.</p>
+  <button type="submit" class="primary">Save settings</button>
+</form>
