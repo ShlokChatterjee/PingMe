@@ -1,5 +1,6 @@
-# Optional settings. Copy to config.yaml to override any default below.
-# Secrets do not belong here: they live in .env.
+# Optional settings. Outside dev mode, put these sections in settings.json (as JSON)
+# in the data folder; with PINGME_DEV=1, copy this file to config.yaml.
+# Secrets do not belong here: they live in the OS keychain (or .env in dev mode).
 
 timezone: America/Halifax
 

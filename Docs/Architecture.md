@@ -353,12 +353,15 @@ Each briefing job:
 
 ```
 pyproject.toml               # Package metadata and dependencies (pip install -e .)
-.env.example                 # Secrets template; copy to .env (git-ignored)
-config.example.yaml          # Optional settings; copy to config.yaml (git-ignored)
+.env.example                 # Secret names; .env is read only in dev mode (PINGME_DEV=1)
+config.example.yaml          # Settings sections, as used by settings.json
 pingme/
 ├── __main__.py              # python -m pingme
 ├── cli.py                   # run, ingest, brief, relogin, senders, allowlist, grades, chat
-├── config.py                # .env secrets + config.yaml settings
+├── config.py                # Settings: settings.json, keychain, dev-mode .env/config.yaml
+├── paths.py                 # Per-user data folder (platformdirs), --data-dir, dev mode
+├── keychain.py              # Secrets in the OS keychain (keyring)
+├── migration.py             # One-time import of .env, config.yaml, data/
 ├── clock.py                 # UTC storage, America/Halifax display, injectable clock
 ├── logging_setup.py         # Logs with every secret masked
 ├── ingest.py                # One ingestion cycle, sources isolated
@@ -391,7 +394,20 @@ pingme/
 └── scheduler/
     └── jobs.py              # APScheduler job definitions
 tests/                       # pytest suite; never contacts UPEI, Gmail, or Claude
-data/                        # git-ignored: pingme.db, browser_state/, outlines/, pingme.log
+data/                        # dev mode only (git-ignored): pingme.db, browser_state/, outlines/, pingme.log
+```
+
+Outside dev mode the same files live in `platformdirs.user_data_dir("PingMe")`
+(`%LOCALAPPDATA%\PingMe` on Windows), next to `settings.json`:
+
+```
+<data folder>/
+├── settings.json            # Non-secret settings and the two email addresses
+├── pingme.db
+├── browser_state/moodle.json
+├── outlines/
+├── captures/
+└── pingme.log
 ```
 
 ## Security & Credentials
@@ -400,7 +416,7 @@ PingMe handles a university session, redirected email content, a Gmail app passw
 
 ### Credential storage
 
-Secrets live in a `.env` file loaded by `python-dotenv` and listed in `.gitignore` from the first commit. University passwords are **not** stored: you type them yourself during Moodle re-login, and PingMe keeps only the resulting browser session.
+The three credentials (`MOODLE_ICS_URL`, `GMAIL_APP_PASSWORD`, `LLM_API_KEY`) live in the OS keychain via `keyring`, under service `PingMe`. The two addresses live in `settings.json` in the data folder. Environment variables override both, and in dev mode (`PINGME_DEV=1`) a git-ignored `.env` is read as well. The first run outside dev mode copies an existing `.env`, `config.yaml`, and `data/` into the keychain and data folder once and reports what moved. University passwords are **not** stored: you type them yourself during Moodle re-login, and PingMe keeps only the resulting browser session.
 
 | Variable | Purpose |
 | --- | --- |
@@ -412,7 +428,7 @@ Secrets live in a `.env` file loaded by `python-dotenv` and listed in `.gitignor
 
 ### Browser session security
 
-The saved session in `data/browser_state/` grants access to Moodle without MFA until it expires. The PingMe Gmail holds copies of redirected university mail; protect it with 2-step verification. The directory is git-ignored, and the machine running PingMe must be physically secure or access-controlled.
+The saved session in `browser_state/` (in the data folder) grants access to Moodle without MFA until it expires. The PingMe Gmail holds copies of redirected university mail; protect it with 2-step verification. The directory is git-ignored, and the machine running PingMe must be physically secure or access-controlled.
 
 ### What goes to the LLM
 
@@ -429,7 +445,7 @@ Redirecting university mail to an external Gmail is technically allowed at UPEI 
 ### v1 — Local machine or Raspberry Pi
 
 1. Clone the repo and install: `pip install -e .` and `playwright install chromium`.
-2. Create the PingMe Gmail (with 2-step verification and an app password) and the `.env` file.
+2. Create the PingMe Gmail (with 2-step verification and an app password) and store the settings with `python -m pingme settings set NAME`.
 3. Run `python -m pingme relogin` once to create the saved Moodle session.
 4. Run `python -m pingme senders` and create the UPEI Outlook rule: From any listed address → Redirect to the PingMe Gmail.
 5. Run `python -m pingme run` to start the scheduler, or install it as a systemd service (see the README).

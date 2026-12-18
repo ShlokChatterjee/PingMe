@@ -60,8 +60,17 @@ python -m venv .venv
 source .venv/bin/activate        # Windows: .venv\Scripts\activate
 pip install -e ".[dev]"
 playwright install chromium
-cp .env.example .env
 ```
+
+PingMe keeps its database, Moodle session, outlines, log, and `settings.json` in your
+user data folder (`%LOCALAPPDATA%\PingMe` on Windows, `~/Library/Application
+Support/PingMe` on macOS, `~/.local/share/PingMe` on Linux). Secrets go to the OS
+keychain (Windows Credential Manager, macOS Keychain). `python -m pingme settings show`
+prints the folder and what is set, never a secret. `--data-dir PATH` uses another
+folder.
+
+Each value below is stored with `python -m pingme settings set NAME`, which prompts
+for it (secrets without echoing) and saves it in the right place.
 
 ### 2. Create the PingMe Gmail
 
@@ -70,22 +79,22 @@ cp .env.example .env
 2. Turn on **2-Step Verification** (Google Account > Security).
 3. Create an **app password** (Google Account > Security > App passwords).
 4. In Gmail settings, make sure **IMAP access** is on.
-5. In `.env`, set `GMAIL_ADDRESS`, `GMAIL_APP_PASSWORD`, and
-   `BRIEFING_RECIPIENT` (the inbox where you want briefs, such as your personal
-   email; not the PingMe Gmail).
+5. Store `GMAIL_ADDRESS`, `GMAIL_APP_PASSWORD`, and `BRIEFING_RECIPIENT` (the inbox
+   where you want briefs, such as your personal email; not the PingMe Gmail):
+   `python -m pingme settings set GMAIL_APP_PASSWORD`, and so on.
 
 ### 3. Moodle calendar feed
 
 In Moodle: **Calendar > Export calendar**, choose *All events* and a range of
-*Recent and next 60 days*, then **Get calendar URL**. Put the URL in
-`MOODLE_ICS_URL`. It contains a private token, so treat it like a password; if it
+*Recent and next 60 days*, then **Get calendar URL**. Store it with
+`python -m pingme settings set MOODLE_ICS_URL`. It contains a private token, so treat it like a password; if it
 leaks, regenerate it in the same place.
 
 ### 4. Claude API key
 
-Create an API key in the [Claude Console](https://platform.claude.com) and set
-`LLM_API_KEY`. Briefs use Claude Haiku 5.5 and grade extraction uses Claude Sonnet
-5.5; both are configurable in `config.yaml`. Without a key, briefs still send,
+Create an API key in the [Claude Console](https://platform.claude.com) and store it
+with `python -m pingme settings set LLM_API_KEY`. Briefs use Claude Haiku 5.5 and
+grade extraction uses Claude Sonnet 5.5; both are configurable in `settings.json`. Without a key, briefs still send,
 without the written summary.
 
 ### 5. First Moodle login
@@ -182,6 +191,8 @@ Wants=network-online.target
 [Service]
 User=pi
 WorkingDirectory=/home/pi/PingMe
+# A headless Pi usually has no keychain: keep secrets in .env and data in ./data.
+Environment=PINGME_DEV=1
 ExecStart=/home/pi/PingMe/.venv/bin/python -m pingme run
 Restart=on-failure
 RestartSec=60
@@ -211,10 +222,29 @@ briefs keep going with the calendar feed and email, and say Moodle is stale.
 
 ## Configuration
 
-Secrets live in `.env` (see `.env.example`). Everything else has a default and can
-be overridden in `config.yaml` (see `config.example.yaml`): ingestion interval, brief
-times, crunch thresholds (default: 3 or more items, or 15% or more of your grade, due
-within 48 hours in the next 10 days), retry counts, models, and file paths.
+The calendar URL, Gmail app password, and Claude key live in the OS keychain (service
+`PingMe`). The two email addresses and everything else live in `settings.json` in the
+data folder, using the same sections as `config.example.yaml`: ingestion interval,
+brief times, crunch thresholds (default: 3 or more items, or 15% or more of your grade,
+due within 48 hours in the next 10 days), retry counts, models, and file paths
+(relative paths are inside the data folder). The five variables in `.env.example`
+can also be set as environment variables, which take priority.
+
+### Coming from `.env` and `config.yaml`
+
+The first time a command runs outside dev mode in a folder holding `.env`,
+`config.yaml`, or `data/`, PingMe copies them in once: secrets to the keychain,
+addresses and settings to `settings.json`, and the files in `data/` to the data
+folder. It prints what moved; the originals are left for you to delete (`.env` holds
+secrets in plain text). `python -m pingme migrate --from PATH` imports from another
+folder.
+
+### Dev mode
+
+`PINGME_DEV=1` keeps the repository layout: `./data`, and `.env` and `config.yaml`
+read from the working directory (on top of the keychain and `settings.json`).
+`--env-file` and `--config` read a specific file in either mode. Tests never touch
+the real keychain or data folder.
 
 ## Privacy and UPEI policy
 
