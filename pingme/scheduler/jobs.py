@@ -13,8 +13,8 @@ from collections.abc import Callable
 from datetime import timedelta
 from typing import Any
 
+from apscheduler.schedulers.background import BackgroundScheduler
 from apscheduler.schedulers.base import BaseScheduler
-from apscheduler.schedulers.blocking import BlockingScheduler
 from apscheduler.triggers.cron import CronTrigger
 from apscheduler.triggers.interval import IntervalTrigger
 
@@ -109,5 +109,6 @@ def _now_in(tz: str):
     return datetime.now(ZoneInfo(tz))
 
 
-def make_blocking_scheduler(settings: Settings) -> BlockingScheduler:
-    return BlockingScheduler(timezone=settings.timezone, job_defaults=JOB_DEFAULTS)
+def make_background_scheduler(settings: Settings) -> BackgroundScheduler:
+    """Runs jobs on its own threads, so the CLI or the desktop app stays responsive."""
+    return BackgroundScheduler(timezone=settings.timezone, job_defaults=JOB_DEFAULTS)
