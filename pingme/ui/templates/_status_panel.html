@@ -1,0 +1,70 @@
+<div id="status-panel" hx-get="/status/panel" hx-trigger="every 30s" hx-swap="outerHTML">
+  {% if summary.moodle_session == "never" %}
+  <p class="banner warn" role="status">No Moodle sign-in saved yet. Run <code>python -m pingme relogin</code> to sign in.</p>
+  {% elif summary.moodle_session == "expired" %}
+  <p class="banner error" role="status">Your Moodle sign-in has expired. Run <code>python -m pingme relogin</code> and approve the MFA prompt.</p>
+  {% endif %}
+
+  <section class="card">
+    <h2>Sources</h2>
+    <table>
+      <thead>
+        <tr><th scope="col">Source</th><th scope="col">State</th><th scope="col">Last success</th><th scope="col">Last try</th><th scope="col">Problem</th></tr>
+      </thead>
+      <tbody>
+        {% for s in sources %}
+        <tr>
+          <th scope="row">{{ s.label }}</th>
+          <td><span class="pill {{ s.state_class }}">{{ s.state }}</span></td>
+          <td>{{ s.last_success | local }}</td>
+          <td>{{ s.last_attempt | local }}</td>
+          <td class="error-text">{% if s.error %}{{ s.error }}{% if s.failures > 1 %} ({{ s.failures }} times in a row){% endif %}{% else %}<span class="muted">none</span>{% endif %}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+    <p class="muted">Last check of all sources: {{ summary.last_ingestion_at | local }}</p>
+  </section>
+
+  <div class="grid">
+    <section class="card">
+      <h2>Moodle sign-in</h2>
+      <p>
+        {% if summary.moodle_session == "signed_in" %}<span class="pill valid">Signed in</span>
+        {% elif summary.moodle_session == "expired" %}<span class="pill expired">Expired</span>
+        {% else %}<span class="pill unknown">Not signed in</span>{% endif %}
+      </p>
+    </section>
+
+    <section class="card">
+      <h2>Briefs</h2>
+      <dl>
+        <dt>Next daily brief</dt><dd>{{ summary.next_runs.get("daily_brief") | local }}</dd>
+        <dt>Next weekly brief</dt><dd>{{ summary.next_runs.get("weekly_brief") | local }}</dd>
+        <dt>Last daily sent</dt><dd>{{ summary.last_delivered.daily | local }}</dd>
+        <dt>Last weekly sent</dt><dd>{{ summary.last_delivered.weekly | local }}</dd>
+      </dl>
+      {% if not summary.scheduler_running %}
+      <p class="muted">Briefs are sent while <code>python -m pingme run</code> is running.</p>
+      {% endif %}
+      {% if not summary.email_configured %}
+      <p class="banner warn">Email is not set up, so briefs cannot be sent. See <a href="/settings">Settings</a>.</p>
+      {% endif %}
+    </section>
+  </div>
+
+  {% if summary.pending_new_teachers %}
+  <section class="card">
+    <h2>New teachers</h2>
+    <p>Add these to your Outlook rule (then run <code>python -m pingme senders</code>):</p>
+    <ul>{% for t in summary.pending_new_teachers %}<li>{{ t }}</li>{% endfor %}</ul>
+  </section>
+  {% endif %}
+
+  <section class="card">
+    <h2>Logs</h2>
+    <p class="muted">{{ summary.log_folder }}</p>
+    <button type="button" hx-post="/status/open-logs" hx-target="#logs-notice" hx-swap="innerHTML">Open log folder</button>
+    <div id="logs-notice" aria-live="polite"></div>
+  </section>
+</div>
