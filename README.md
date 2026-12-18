@@ -172,12 +172,23 @@ one (with a 5-minute limit).
 ## Desktop window
 
 ```bash
-python -m pingme app              # Status and Settings in a window
+python -m pingme app              # PingMe in a window
 python -m pingme app --no-window  # serve it and print a one-time address instead
 ```
 
-The window shows each source's last run and errors, the Moodle sign-in state, the
-next brief times, and every setting (secrets are never shown). Settings can export
+- **Today**: the daily brief as of now (due today and tomorrow, changes, emails),
+  rebuilt every time you look.
+- **This week**: the weekly brief, with deadlines ranked by urgency and grade weight.
+- **Chat**: ask questions in plain English; cited items like `#42` open beside the
+  answer.
+- **Status** and **Settings** (below).
+
+Click any item to see its details; "Open in Moodle" opens its page in your browser.
+Without a Claude API key, Today and This week have no summary paragraph (and neither
+do the emailed briefs), and Chat explains how to turn it on.
+
+Status shows each source's last run and errors, the Moodle sign-in state, and the
+next brief times. Settings shows every setting (secrets are never shown). Settings can export
 your data to a zip in Downloads (without secrets or the Moodle sign-in) or delete
 everything PingMe stored. The page is served only on `127.0.0.1` with a secret that
 changes every launch.

@@ -145,7 +145,7 @@ Builds a `Briefing` from the store, not from a queue:
 
 Deadline changes render as "A3 moved from Fri to Wed" (with dates when more than 6 days apart). A change seen by both Moodle and the `.ics` feed appears once. **Crunch warnings** slide a 48-hour window across the next 10 days and flag windows with 3 or more open items, or at least two items totalling 15% or more of confirmed weight; overlapping windows merge into one warning. All thresholds are configurable. The first ingestion of a source is not reported as a flood of "new" items.
 
-The brief is assembled deterministically. The LLM writes only the summary paragraph and one-line email summaries, returned as JSON matching a schema (`output_config.format`); if the call fails or times out, the brief still sends with "AI summary unavailable". Only redirected emails (teachers and allowlisted senders) exist in the store, so only those can reach the LLM.
+The brief is assembled deterministically. The LLM writes only the summary paragraph and one-line email summaries, returned as JSON matching a schema (`output_config.format`); if the call fails or times out, the brief still sends with "AI summary unavailable". Without a Claude key the brief has no summary paragraph at all. `assemble_brief` builds everything except the summary; the desktop Today and This week screens show it live and ask for the summary separately, reusing it until the facts given to Claude change. Only redirected emails (teachers and allowlisted senders) exist in the store, so only those can reach the LLM.
 
 ### Chat Agent
 
@@ -361,6 +361,8 @@ pingme/
 ├── service.py               # PingMeService: every operation, for the CLI and the desktop app
 ├── ui/                      # Desktop window: FastAPI on 127.0.0.1 + pywebview, Jinja + htmx
 │   ├── server.py            # Routes, per-launch token, Status and Settings screens
+│   ├── screens.py           # Today, This week, Chat, item view (brief_builder + chat agent)
+│   ├── answers.py           # Chat answers to safe HTML, verified [#id] citations as links
 │   ├── forms.py             # Settings fields and form parsing
 │   ├── launcher.py          # Free-port uvicorn thread and the native window
 │   ├── templates/           # Server-rendered pages and htmx partials
