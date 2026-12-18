@@ -2,7 +2,11 @@
 
 The brief is assembled deterministically from the store. The LLM writes only the
 summary paragraph and one-line email summaries; if it fails, the brief still goes
-out with "AI summary unavailable" (R17).
+out with "AI summary unavailable" (R17). Without a Claude key there is no summary
+paragraph at all.
+
+`assemble_brief` builds everything but the summary; the desktop app's Today and This
+week screens show it live and ask Claude for the summary separately.
 """
 
 from __future__ import annotations
@@ -234,7 +238,8 @@ def _email_items(
     return items, emails
 
 
-def _facts_for_llm(brief: Briefing, emails: list[StoredItem]) -> str:
+def summary_facts(brief: Briefing, emails: list[StoredItem]) -> str:
+    """What Claude is told when writing the summary (also a cache key for it)."""
     lines = [f"Brief type: {brief.type}", f"Window: {brief.window_label}"]
 
     def section(name: str, items: list[BriefingItem]) -> None:
@@ -270,14 +275,14 @@ def _facts_for_llm(brief: Briefing, emails: list[StoredItem]) -> str:
 def add_summary(
     brief: Briefing, emails: list[StoredItem], llm: LLMClient | None, model: str
 ) -> None:
-    if llm is None:
-        brief.summary, brief.summary_available = SUMMARY_UNAVAILABLE, False
+    if llm is None:  # no Claude key: the brief has no summary paragraph
+        brief.summary, brief.summary_available = "", False
         return
     try:
         data = llm.complete_json(
             model=model,
             system=load_prompt(f"{brief.type}_brief.md"),
-            prompt=_facts_for_llm(brief, emails),
+            prompt=summary_facts(brief, emails),
             schema=SUMMARY_SCHEMA,
             max_tokens=4000,
             effort="low",
@@ -285,7 +290,7 @@ def add_summary(
         summary = str(data.get("summary") or "").strip()
         if not summary:
             raise LLMError("empty summary")
-        brief.summary = summary
+        brief.summary, brief.summary_available = summary, True
         for entry in data.get("email_summaries") or []:
             idx = entry.get("index")
             if isinstance(idx, int) and 0 <= idx < len(brief.email_highlights):
@@ -307,6 +312,15 @@ def build_brief(
     kind: str,
     llm: LLMClient | None = None,
 ) -> Briefing:
+    brief, emails = assemble_brief(db, settings, clock, kind)
+    add_summary(brief, emails, llm, settings.brief_model)
+    return brief
+
+
+def assemble_brief(
+    db: Database, settings: Settings, clock: Clock, kind: str
+) -> tuple[Briefing, list[StoredItem]]:
+    """The brief without its summary, and the emails the summary may describe."""
     if kind not in FIRST_WINDOW:
         raise ValueError(f"unknown brief type '{kind}'")
     tz = settings.timezone
@@ -375,8 +389,8 @@ def build_brief(
         brief.email_highlights, emails = _email_items(
             db.emails_since(since, iso(now)), SenderDirectory.load(db)
         )
-    add_summary(brief, emails, llm, settings.brief_model)
-    return brief
+    brief.summary, brief.summary_available = "", False
+    return brief, emails
 
 
 # -- plain text --------------------------------------------------------------
@@ -386,7 +400,8 @@ def render_text(brief: Briefing) -> str:
     """Plain-text rendering, used for --dry-run and the email's text part."""
     title = "Daily brief" if brief.type == "daily" else "Weekly brief"
     out = [f"PingMe {title}: {brief.window_label}", ""]
-    out += [brief.summary, ""]
+    if brief.summary:
+        out += [brief.summary, ""]
     if brief.stale_sources:
         out.append("Stale data:")
         out += [f"  ! {s}" for s in brief.stale_sources]

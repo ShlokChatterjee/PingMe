@@ -242,3 +242,35 @@ def test_describe_move_formats():
     assert describe_move(FRIDAY, "2026-12-18T21:00:00Z", TZ) == (
         "due time moved from 11:59 PM to 5:00 PM on Fri"
     )
+
+
+def test_without_a_claude_key_the_brief_has_no_summary_paragraph(db, cfg):
+    from pingme.delivery.email_sender import render_brief
+
+    clock = FixedClock("2026-12-13T12:00:00Z")
+    ingest(db, clock, "moodle", [a3(due="2026-12-15T03:59:00Z")])
+    clock.set("2026-12-14T11:00:00Z")
+    brief = build_brief(db, cfg, clock, "daily", llm=None)
+    assert brief.summary == "" and brief.summary_available is False
+    _, html, text = render_brief(brief, cfg.timezone)
+    assert "summary unavailable" not in text.lower()
+    assert "summary unavailable" not in html.lower()
+    assert text.startswith("PingMe Daily brief: ")
+    assert text.splitlines()[2].startswith("Due today and tomorrow")
+    assert "A3: Linked Lists" in text and "A3: Linked Lists" in html
+
+
+def test_summary_from_claude_marks_the_brief_summarised(db, cfg):
+    from pingme.intelligence.brief_builder import assemble_brief, summary_facts
+
+    clock = FixedClock("2026-12-13T12:00:00Z")
+    ingest(db, clock, "moodle", [a3(due="2026-12-15T03:59:00Z")])
+    clock.set("2026-12-14T11:00:00Z")
+    llm = FakeLLM([{"summary": "Finish A3 tonight.", "email_summaries": []}])
+    brief = build_brief(db, cfg, clock, "daily", llm)
+    assert (brief.summary, brief.summary_available) == ("Finish A3 tonight.", True)
+    assert "Finish A3 tonight." in render_text(brief)
+
+    unsummarised, emails = assemble_brief(db, cfg, clock, "daily")
+    assert unsummarised.upcoming == brief.upcoming
+    assert llm.json_calls[0]["prompt"] == summary_facts(unsummarised, emails)
