@@ -80,7 +80,9 @@ def default_moodle_scraper(settings: Settings) -> MoodleScraper:
         from pingme.sources.browser import MoodleBrowser
         from pingme.sources.moodle_parser import PlaywrightMoodlePage, scrape_moodle
 
-        with MoodleBrowser(settings.moodle_base_url, settings.browser_state_path) as browser:
+        with MoodleBrowser(
+            settings.moodle_base_url, settings.browser_state_path, browser=settings.browser
+        ) as browser:
             return scrape_moodle(PlaywrightMoodlePage(browser), now, settings.timezone)
 
     return scrape

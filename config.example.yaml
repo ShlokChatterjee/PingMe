@@ -6,6 +6,9 @@ timezone: America/Halifax
 
 moodle:
   base_url: https://moodle31.upei.ca
+  # Browser for Moodle: auto (Edge, then Chrome, then Playwright's bundled Chromium),
+  # or exactly one of msedge, chrome, chromium.
+  browser: auto
 
 ingestion:
   interval_hours: 3
