@@ -7,24 +7,21 @@ import contextlib
 import logging
 import sys
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass
 from pathlib import Path
 
-from pingme.clock import Clock, SystemClock
 from pingme.config import (
     AUTO,
     EMAIL_FIELDS,
     SECRET_VARS,
     ConfigError,
-    Settings,
     load_settings,
     update_settings_json,
 )
 from pingme.keychain import KEYCHAIN_VARS, KeychainError, delete_secret, keychain_name, set_secret
 from pingme.logging_setup import setup_logging
 from pingme.paths import DEV_ENV, SETTINGS_FILE, dev_mode, resolve_data_dir
+from pingme.service import PingMeService
 from pingme.sources.errors import SourceError
-from pingme.storage.database import Database
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -116,14 +113,11 @@ REQUIRED: dict[str, tuple[str, ...]] = {
 }
 
 
-@dataclass
-class App:
-    settings: Settings
-    db: Database
-    clock: Clock
+# The CLI's application object is the service; the name is kept for callers and tests.
+App = PingMeService
 
 
-def make_app(args: argparse.Namespace) -> App:
+def make_app(args: argparse.Namespace) -> PingMeService:
     required = REQUIRED.get(args.command, SECRET_VARS)
     if args.command == "brief" and getattr(args, "dry_run", False):
         required = ()
@@ -137,25 +131,14 @@ def make_app(args: argparse.Namespace) -> App:
         level=logging.DEBUG if args.verbose else logging.INFO,
         log_file=settings.log_file,
     )
-    db = Database(settings.db_path)
-    db.initialise()
-    return App(settings=settings, db=db, clock=SystemClock())
+    return PingMeService(settings)
 
 
-def cmd_relogin(app: App, args: argparse.Namespace) -> int:
-    from pingme.sources.browser import interactive_login
-    from pingme.sources.session import MoodleSessionManager
-
+def cmd_relogin(app: PingMeService, args: argparse.Namespace) -> int:
     output = Path(args.output) if args.output else app.settings.browser_state_path
     print("Opening a browser window. Log in to Moodle and approve the MFA prompt.")
     print("The window closes by itself once your dashboard loads (5 minute limit).")
-    manager = MoodleSessionManager(app.db, app.clock)
-    ok = manager.relogin(
-        lambda: interactive_login(
-            app.settings.moodle_base_url, output, browser_preference=app.settings.browser
-        )
-    )
-    if ok:
+    if app.relogin(output):
         print(f"Saved the Moodle session to {output}.")
         if args.output:
             print("Copy it to the PingMe host's browser_state path (see README).")
@@ -169,61 +152,45 @@ def cmd_relogin(app: App, args: argparse.Namespace) -> int:
     return 1
 
 
-def cmd_capture(app: App, args: argparse.Namespace) -> int:
-    from pingme.sources.browser import MoodleBrowser
-    from pingme.sources.capture import capture, write_capture
+def cmd_capture(app: PingMeService, args: argparse.Namespace) -> int:
     from pingme.sources.errors import SessionExpiredError
-    from pingme.sources.moodle_parser import PlaywrightMoodlePage
 
-    now = app.clock.now()
-    stamp = now.astimezone().strftime("%Y%m%d-%H%M%S")
-    out_dir = Path(args.output) if args.output else app.settings.data_dir / "captures" / stamp
     print("Reading Moodle with the saved session (this takes a minute or two)...")
     try:
-        with MoodleBrowser(
-            app.settings.moodle_base_url,
-            app.settings.browser_state_path,
-            browser=app.settings.browser,
-        ) as b:
-            result = capture(PlaywrightMoodlePage(b), now, app.settings.timezone)
+        result, lines, out_dir = app.capture(Path(args.output) if args.output else None)
     except SessionExpiredError:
         print(
             "The Moodle session has expired. Run `python -m pingme relogin` first.", file=sys.stderr
         )
         return 1
-    for line in write_capture(result, out_dir):
+    for line in lines:
         print(line)
     print(f"Files are in {out_dir}")
     return 0 if result.records else 1
 
 
-def cmd_senders(app: App, args: argparse.Namespace) -> int:
-    from pingme.sender_list import build_sender_list, format_sender_list, mark_printed
+def cmd_senders(app: PingMeService, args: argparse.Namespace) -> int:
+    from pingme.sender_list import format_sender_list
 
-    senders = build_sender_list(app.db)
-    print(format_sender_list(senders))
-    if senders.addresses:
-        mark_printed(app.db)
+    print(format_sender_list(app.senders()))
     return 0
 
 
-def cmd_allowlist(app: App, args: argparse.Namespace) -> int:
-    from pingme.sender_list import allowlist_add, allowlist_entries, allowlist_remove
-
+def cmd_allowlist(app: PingMeService, args: argparse.Namespace) -> int:
     if args.action == "add":
         try:
-            pattern = allowlist_add(app.db, args.pattern, args.label)
+            pattern = app.allowlist_add(args.pattern, args.label)
         except ValueError as exc:
             print(exc, file=sys.stderr)
             return 2
         print(f"Added {pattern}. Run `python -m pingme senders` and update the Outlook rule.")
     elif args.action == "remove":
-        if not allowlist_remove(app.db, args.pattern):
+        if not app.allowlist_remove(args.pattern):
             print(f"{args.pattern} is not in the allowlist.", file=sys.stderr)
             return 1
         print(f"Removed {args.pattern}.")
     else:
-        entries = allowlist_entries(app.db)
+        entries = app.allowlist()
         if not entries:
             print("The allowlist is empty.")
         for pattern, label in entries:
@@ -231,17 +198,9 @@ def cmd_allowlist(app: App, args: argparse.Namespace) -> int:
     return 0
 
 
-def make_llm(app: App):
-    from pingme.intelligence.llm import AnthropicLLM
-
-    return AnthropicLLM(app.settings.llm_api_key, timeout=app.settings.llm_timeout_seconds)
-
-
-def cmd_grades(app: App, args: argparse.Namespace) -> int:
-    from pingme.intelligence import grade_weights as gw
-
+def cmd_grades(app: PingMeService, args: argparse.Namespace) -> int:
     if args.action == "show":
-        rows = gw.stored_weights(app.db)
+        rows = app.grade_weights()
         if not rows:
             print("No grade weights stored. Run `python -m pingme grades import`.")
         for r in rows:
@@ -251,62 +210,33 @@ def cmd_grades(app: App, args: argparse.Namespace) -> int:
                 f" ({state})"
             )
         return 0
-    return run_grade_import(app, args, make_llm(app))
+    return run_grade_import(app, args)
 
 
-def run_grade_import(app: App, args: argparse.Namespace, llm, ask=input, say=print) -> int:
+def run_grade_import(
+    app: PingMeService, args: argparse.Namespace, llm=None, ask=input, say=print
+) -> int:
+    """The interactive `grades import`: the service's steps, with prompts in between."""
     from pingme.intelligence import grade_weights as gw
-    from pingme.sender_list import store_outline_contacts
-    from pingme.sources import outline_fetcher as of
 
-    moodle_items = app.db.items(source="moodle")
-    assignments = [i for i in moodle_items if i.item_type == "assignment"]
-    # Every course with Moodle data: outlines also give teacher emails, which
-    # matter even for courses with no Moodle assignments to weight.
-    courses = sorted({i.course for i in moodle_items if i.course})
-    if args.course:
-        courses = [c for c in courses if c.lower() == args.course.lower()] or [args.course]
+    courses = app.grade_courses(args.course)
     if not courses:
         say("No Moodle courses stored yet. Run `python -m pingme ingest --once` first.")
         return 1
-    semester = gw.current_semester(app.clock.now(), app.settings.timezone)
-    browser = None
     saved = 0
     contacts_saved = 0
     try:
         for course in courses:
-            course_items = [a for a in assignments if a.course == course]
             if args.file:
                 path = Path(args.file)
             else:
-                course_id = next(
-                    (
-                        i.metadata.get("course_id")
-                        for i in moodle_items
-                        if i.course == course and i.metadata.get("course_id")
-                    ),
-                    None,
-                )
-                if course_id is None:
-                    say(f"{course}: course id unknown; rerun ingestion or use --file.")
+                lookup = app.find_outlines(course)
+                if lookup.problem:
+                    say(f"{course}: {lookup.problem}")
                     continue
-                if browser is None:
-                    from pingme.sources.browser import MoodleBrowser
-
-                    browser = MoodleBrowser(
-                        app.settings.moodle_base_url,
-                        app.settings.browser_state_path,
-                        browser=app.settings.browser,
-                    ).__enter__()
-                browser.goto(f"{app.settings.moodle_base_url}/course/view.php?id={course_id}")
-                page_html = browser.page.content()
-                candidates = of.find_outline_candidates(page_html, app.settings.moodle_base_url)
-                if not candidates:
-                    files = of.course_files(page_html, app.settings.moodle_base_url)
-                    if files:
-                        say(f"{course}: no file is named like an outline.")
-                        candidates = files
-                if not candidates:
+                if lookup.candidates and not lookup.named_like_outline:
+                    say(f"{course}: no file is named like an outline.")
+                if not lookup.candidates:
                     answer = ask(
                         f"{course}: no files found. Path to the outline file (Enter to skip): "
                     ).strip()
@@ -314,43 +244,31 @@ def run_grade_import(app: App, args: argparse.Namespace, llm, ask=input, say=pri
                         continue
                     path = Path(answer)
                 else:
-                    choice = gw.choose_file([c.name for c in candidates], ask, say)
+                    choice = gw.choose_file([c.name for c in lookup.candidates], ask, say)
                     if choice is None:
                         continue
-                    path = of.download_outline(
-                        browser,
-                        candidates[choice],
-                        app.settings.outlines_dir / of.safe_filename(course),
-                    )
+                    path = app.download_outline(course, lookup.candidates[choice])
             say(f"\n{course}: reading {path.name} ...")
-            text = of.extract_text(path)
             try:
-                proposal = gw.propose_weights(
-                    llm, app.settings.grade_model, course, text, course_items
-                )
+                proposal = app.propose_grades(course, path, llm=llm)
             except gw.GradeImportError as exc:
                 say(str(exc))
                 continue
-            if proposal.contacts:
-                new = store_outline_contacts(app.db, course, proposal.contacts, app.clock)
-                contacts_saved += len(new)
-                count = len(proposal.contacts)
-                say(f"{course}: {count} contact(s) read, {len(new)} new or updated.")
-                for line in gw.format_contacts(proposal):
+            if proposal.proposal.contacts:
+                contacts_saved += proposal.contacts_saved
+                count = len(proposal.proposal.contacts)
+                say(f"{course}: {count} contact(s) read, {proposal.contacts_saved} new or updated.")
+                for line in gw.format_contacts(proposal.proposal):
                     say(line)
-            if not proposal.components:
-                say(f"{course}: no grade breakdown in this file; weights skipped.")
+            if proposal.skip_reason:
+                say(f"{course}: {proposal.skip_reason}")
                 continue
-            if not course_items:
-                say(f"{course}: no Moodle assignments to weight; breakdown not saved.")
-                continue
-            if gw.confirm_proposal(proposal, ask, say):
-                gw.save_weights(app.db, proposal, semester, app.clock)
+            if gw.confirm_proposal(proposal.proposal, ask, say):
+                app.confirm_grades(proposal)
                 saved += 1
                 say(f"Saved {course}.")
     finally:
-        if browser is not None:
-            browser.close()
+        app.close_browser()
     say(f"\nDone: {saved} course(s) saved.")
     if contacts_saved:
         say(
@@ -360,87 +278,34 @@ def run_grade_import(app: App, args: argparse.Namespace, llm, ask=input, say=pri
     return 0
 
 
-def make_sender(app: App):
-    from pingme.delivery.email_sender import EmailSender
-
-    return EmailSender(app.settings)
-
-
-def make_ingestor(app: App, notify: bool = True):
-    from pingme.ingest import EmailNotifier, Ingestor
-
-    notifier = EmailNotifier(make_sender(app), app.settings) if notify else None
-    return Ingestor(app.db, app.settings, app.clock, notifier=notifier)
-
-
-def optional_llm(app: App):
-    return make_llm(app) if app.settings.llm_api_key else None
-
-
-def cmd_ingest(app: App, args: argparse.Namespace) -> int:
-    notify = bool(app.settings.briefing_recipient)
-    result = make_ingestor(app, notify=notify).run()
+def cmd_ingest(app: PingMeService, args: argparse.Namespace) -> int:
+    result = app.ingest()
     for source_result in result.results:
         print(source_result.describe())
     return 0 if any(r.error is None and not r.skipped for r in result.results) else 1
 
 
-def cmd_brief(app: App, args: argparse.Namespace) -> int:
+def cmd_brief(app: PingMeService, args: argparse.Namespace) -> int:
     if args.dry_run:
-        from pingme.intelligence.brief_builder import build_brief, render_text
+        from pingme.intelligence.brief_builder import render_text
 
-        brief = build_brief(app.db, app.settings, app.clock, args.kind, optional_llm(app))
-        print(render_text(brief))
+        print(render_text(app.preview_brief(args.kind)))
         return 0
-    from pingme.scheduler.jobs import run_brief_job
-
-    ingestor = make_ingestor(app)
-    _, delivered = run_brief_job(
-        args.kind,
-        app.db,
-        app.settings,
-        app.clock,
-        lambda deadline: ingestor.run(deadline),
-        optional_llm(app),
-        make_sender(app),
-    )
+    _, delivered = app.send_brief(args.kind)
     print("Brief sent." if delivered else "The brief could not be sent; see the log.")
     return 0 if delivered else 1
 
 
-def cmd_run(app: App, args: argparse.Namespace) -> int:
-    from pingme.scheduler.jobs import configure_scheduler, make_blocking_scheduler, run_brief_job
-
-    ingestor = make_ingestor(app)
-    llm = optional_llm(app)
-    sender = make_sender(app)
-
-    def ingest_job() -> None:
-        ingestor.run()
-
-    def brief_job(kind: str) -> None:
-        run_brief_job(kind, app.db, app.settings, app.clock, lambda d: ingestor.run(d), llm, sender)
-
-    scheduler = configure_scheduler(
-        make_blocking_scheduler(app.settings), app.settings, ingest_job, brief_job
-    )
-    logging.getLogger("pingme").info(
-        "PingMe running: ingestion every %s h, daily brief %s, weekly brief %s %s (%s)",
-        app.settings.ingest_interval_hours,
-        app.settings.daily_time,
-        app.settings.weekly_day,
-        app.settings.weekly_time,
-        app.settings.timezone,
-    )
-    with contextlib.suppress(KeyboardInterrupt, SystemExit):
-        scheduler.start()
+def cmd_run(app: PingMeService, args: argparse.Namespace) -> int:
+    with contextlib.suppress(SystemExit):
+        app.run_forever()
     return 0
 
 
-def cmd_chat(app: App, args: argparse.Namespace) -> int:
-    from pingme.intelligence.chat_agent import ChatAgent, chat_loop
+def cmd_chat(app: PingMeService, args: argparse.Namespace) -> int:
+    from pingme.intelligence.chat_agent import chat_loop
 
-    agent = ChatAgent(app.db, app.settings, app.clock, make_llm(app), redact=args.redact)
+    agent = app.new_chat(redact=args.redact)
     if args.redact:
         print("Redacted mode: email bodies are not sent to the model.")
     chat_loop(agent)
@@ -479,7 +344,7 @@ def _settings_file(args: argparse.Namespace) -> Path:
     return resolve_data_dir(args.data_dir) / SETTINGS_FILE
 
 
-def cmd_settings(app: App, args: argparse.Namespace) -> int:
+def cmd_settings(app: PingMeService, args: argparse.Namespace) -> int:
     settings = app.settings
     if args.action == "show":
         print(f"Data folder:  {settings.data_dir.resolve()}")
@@ -539,7 +404,7 @@ def _check_value(name: str, value: str) -> None:
         raise ConfigError("MOODLE_ICS_URL must start with https://")
 
 
-COMMANDS: dict[str, Callable[[App, argparse.Namespace], int]] = {
+COMMANDS: dict[str, Callable[[PingMeService, argparse.Namespace], int]] = {
     "relogin": cmd_relogin,
     "capture": cmd_capture,
     "senders": cmd_senders,
