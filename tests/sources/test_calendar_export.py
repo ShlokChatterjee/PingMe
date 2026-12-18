@@ -176,3 +176,59 @@ def test_scrubber_handles_token_and_user_id_forms():
 
 def test_export_page_kind():
     assert page_kind(f"{BASE}/calendar/export.php") == "calendar_export"
+
+
+def test_scrubber_replaces_user_picture_context_ids():
+    scrubber = Scrubber()
+    scrubber.learn([Recorded("page", "p.html", "")])
+    text = scrubber.scrub(
+        f'<img src="{BASE}/pluginfile.php/1306115/user/icon/boost/f2?rev=3">'
+        f'<img src="{BASE}/pluginfile.php/623165/user/icon/boost/f1">'
+        f'<img src="{BASE}/pluginfile.php/1306115/user/icon/boost/f1">'
+        f'<a href="{BASE}/pluginfile.php/55/mod_resource/content/1/outline.pdf">'
+    )
+    assert "1306115" not in text and "623165" not in text
+    first, second, again = (
+        part.split("/user/icon")[0].rsplit("/", 1)[1] for part in text.split("<img")[1:]
+    )
+    assert first == again != second  # the same person keeps the same stand-in
+    assert "pluginfile.php/55/mod_resource" in text  # course files are left alone
+
+
+# -- the real UPEI pages -----------------------------------------------------------------
+
+UPEI = "https://moodle31.upei.ca"
+
+
+def test_upei_result_page_gives_the_feed_address():
+    url = parse_export_url(fixture("calendar_export_url_upei.html"), UPEI)
+    assert url == (
+        f"{UPEI}/calendar/export_execute.php?userid=900001&authtoken=AUTHTOKEN"
+        "&preset_what=all&preset_time=recentupcoming"
+    )
+
+
+def test_upei_form_page_has_no_address_and_another_host_is_refused():
+    assert parse_export_url(fixture("calendar_export_form_upei.html"), UPEI) is None
+    assert parse_export_url(fixture("calendar_export_url_upei.html"), BASE) is None
+
+
+def test_export_works_against_the_upei_form():
+    browser = FakeMoodleBrowser(
+        {"/calendar/export.php": fixture("calendar_export_form_upei.html")},
+        after_submit=fixture("calendar_export_url_upei.html"),
+        base_url=UPEI,
+    )
+    export = export_calendar(browser)
+    assert browser.clicked == ['[name="generateurl"]']
+    assert query(export.url)["preset_time"] == ["recentupcoming"]
+
+
+def test_upei_form_offers_the_choices_pingme_picks():
+    from bs4 import BeautifulSoup
+
+    from pingme.sources.calendar_export import GENERATE_BUTTON, PERIOD_RADIO, WHAT_RADIO
+
+    soup = BeautifulSoup(fixture("calendar_export_form_upei.html"), "html.parser")
+    for selector in (WHAT_RADIO, PERIOD_RADIO, GENERATE_BUTTON):
+        assert len(soup.select(selector)) == 1, selector

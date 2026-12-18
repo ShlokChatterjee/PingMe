@@ -34,6 +34,8 @@ INITIALS_RE = re.compile(r'(<span class="userinitials[^"]*"[^>]*>)[^<]{1,4}(</sp
 USER_ID_JSON_RE = re.compile(r'("user_?id"\s*:\s*)(\d+)', re.IGNORECASE)
 # The calendar feed token, and user ids in query strings and form fields.
 AUTHTOKEN_RE = re.compile(r"(authtoken(?:=|%3D|\"\s*value=\"))([A-Za-z0-9]+)", re.IGNORECASE)
+# A user's picture lives under their personal context id, which identifies them.
+USER_PICTURE_RE = re.compile(r"(pluginfile\.php/)(\d+)(/user/icon/)")
 USER_ID_PARAM_RE = re.compile(
     r"""((?:[?&]|&amp;|%26|%3F)userid(?:=|%3D)|name="userid"\s+value="|data-user-?id=")(\d+)""",
     re.IGNORECASE,
@@ -192,6 +194,9 @@ class Scrubber:
         text = AUTHTOKEN_RE.sub(r"\1AUTHTOKEN", text)
         text = PROFILE_ID_RE.sub(lambda m: m.group(1) + self._user_id(m.group(2)), text)
         text = USER_ID_PARAM_RE.sub(lambda m: m.group(1) + self._user_id(m.group(2)), text)
+        text = USER_PICTURE_RE.sub(
+            lambda m: m.group(1) + self._user_id("context:" + m.group(2)) + m.group(3), text
+        )
         return USER_ID_JSON_RE.sub(lambda m: m.group(1) + self._user_id(m.group(2)), text)
 
     def _replace_names(self, text: str) -> str:
