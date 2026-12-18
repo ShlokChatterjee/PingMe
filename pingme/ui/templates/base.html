@@ -12,6 +12,9 @@
   <header class="topbar">
     <span class="brand">PingMe</span>
     <nav aria-label="Main">
+      <a href="/today" {% if active == "today" %}aria-current="page"{% endif %}>Today</a>
+      <a href="/week" {% if active == "week" %}aria-current="page"{% endif %}>This week</a>
+      <a href="/chat" {% if active == "chat" %}aria-current="page"{% endif %}>Chat</a>
       <a href="/status" {% if active == "status" %}aria-current="page"{% endif %}>Status</a>
       <a href="/settings" {% if active == "settings" %}aria-current="page"{% endif %}>Settings</a>
     </nav>

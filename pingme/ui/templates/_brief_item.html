@@ -1,0 +1,10 @@
+{%- set target = i.item_ids[0] if i.item_ids else None -%}
+<li>
+  {% if target %}<a href="/items/{{ target }}" hx-get="/items/{{ target }}/panel" hx-target="#item-panel" hx-swap="innerHTML">{{ i.title }}</a>{% else %}{{ i.title }}{% endif %}
+  {% if i.course %}<span class="course">{{ i.course }}</span>{% endif %}
+  <span class="meta">
+    {%- if i.due_display %}{{ "at" if i.kind == "calendar_event" else "due" }} {{ i.due_display }}{% endif -%}
+    {%- if i.weight %} · {{ "%.0f" | format(i.weight * 100) }}% of grade{% endif -%}
+    {%- if i.detail and i.kind != "email" %} · {{ i.detail }}{% endif -%}
+  </span>
+</li>

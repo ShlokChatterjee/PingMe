@@ -1,0 +1,24 @@
+{% if item %}
+<article class="card item-view">
+  {% if panel %}<a class="close-panel" href="#" hx-get="/panel/close" hx-target="#item-panel" hx-swap="innerHTML" aria-label="Close">×</a>{% endif %}
+  <p class="muted">{{ kind_label }} · {{ source_label }} · #{{ item.id }}</p>
+  <h2>{{ item.title }}</h2>
+  <dl class="facts">
+    {% if item.course %}<dt>Course</dt><dd>{{ item.course }}</dd>{% endif %}
+    {% if item.due_date %}<dt>{{ "When" if item.item_type == "calendar_event" else "Due" }}</dt><dd>{{ item.due_date | local }}</dd>{% endif %}
+    {% if item.status %}<dt>Status</dt><dd>{{ status_labels.get(item.status, item.status) }}</dd>{% endif %}
+    {% if item.sender %}<dt>From</dt><dd>{{ item.metadata.get("sender_name") or "" }} &lt;{{ item.sender }}&gt;</dd>{% endif %}
+    <dt>First seen</dt><dd>{{ item.first_seen_at | local }}</dd>
+  </dl>
+  {% if item.removed_at %}<p class="notice error">No longer on Moodle (removed {{ item.removed_at | local }}).</p>{% endif %}
+  {% if item.body %}<div class="body-text">{{ item.body }}</div>{% endif %}
+  {% if link %}
+  <div class="actions">
+    <button type="button" hx-post="/items/{{ item.id }}/open" hx-target="next .open-result" hx-swap="innerHTML">Open in Moodle</button>
+    <span class="open-result" aria-live="polite"></span>
+  </div>
+  {% endif %}
+</article>
+{% else %}
+<p class="notice error">PingMe has no item #{{ item_id }}.</p>
+{% endif %}

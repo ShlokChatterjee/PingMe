@@ -325,7 +325,7 @@ def test_local_server_binds_loopback_on_a_free_port(ui):
             assert http.get(f"http://127.0.0.1:{server.port}/status").status_code == 403
             response = http.get(server.launch_url)
             assert response.status_code == 200
-            assert str(response.url) == f"http://127.0.0.1:{server.port}/status"
+            assert str(response.url) == f"http://127.0.0.1:{server.port}/today"
     finally:
         server.stop()
     assert not server.thread.is_alive()

@@ -1,0 +1,78 @@
+<div id="brief" class="brief" hx-get="/{{ screen }}/panel" hx-trigger="every 120s" hx-swap="outerHTML">
+  <p class="muted window">{{ brief.window_label }} · updated {{ brief.generated_at | local }}</p>
+  {% include "_summary.html" %}
+
+  {% if brief.stale_sources %}
+  <div class="banner warn" role="status">
+    <strong>Some data may be out of date</strong>
+    <ul>{% for s in brief.stale_sources %}<li>{{ s }}</li>{% endfor %}</ul>
+  </div>
+  {% endif %}
+  {% if brief.crunch_warnings %}
+  <div class="banner warn">
+    <strong>Crunch ahead</strong>
+    <ul>{% for w in brief.crunch_warnings %}<li>{{ w }}</li>{% endfor %}</ul>
+  </div>
+  {% endif %}
+
+  <section class="card">
+    {% if brief.type == "daily" %}
+    <h2>Due today and tomorrow</h2>
+    {% if brief.upcoming %}
+    <ul class="items">{% for i in brief.upcoming %}{% include "_brief_item.html" %}{% endfor %}</ul>
+    {% else %}<p class="muted">Nothing is due today or tomorrow.</p>{% endif %}
+    {% else %}
+    <h2>Due in the next 7 days, most important first</h2>
+    <p class="muted">Ranked by how soon each is due and how much it counts toward your grade.</p>
+    {% if brief.upcoming %}
+    <ol class="items ranked">{% for i in brief.upcoming %}{% include "_brief_item.html" %}{% endfor %}</ol>
+    {% else %}<p class="muted">Nothing is due in the next 7 days.</p>{% endif %}
+    {% endif %}
+  </section>
+
+  {% if brief.events %}
+  <section class="card">
+    <h2>Calendar events</h2>
+    <ul class="items">{% for i in brief.events %}{% include "_brief_item.html" %}{% endfor %}</ul>
+  </section>
+  {% endif %}
+
+  <section class="card">
+    <h2>Changes since the last {{ "daily" if brief.type == "daily" else "weekly" }} brief</h2>
+    {% if brief.changes %}
+    <ul class="items">{% for i in brief.changes %}{% include "_brief_item.html" %}{% endfor %}</ul>
+    {% else %}<p class="muted">No changes.</p>{% endif %}
+  </section>
+
+  {% if brief.announcements %}
+  <section class="card">
+    <h2>New announcements</h2>
+    <ul class="items">{% for i in brief.announcements %}{% include "_brief_item.html" %}{% endfor %}</ul>
+  </section>
+  {% endif %}
+
+  {% if brief.type == "daily" %}
+  <section class="card">
+    <h2>Emails</h2>
+    {% if brief.email_highlights %}
+    <ul class="items">
+      {% for e in brief.email_highlights %}
+      <li>
+        <a href="/items/{{ e.item_ids[0] }}" hx-get="/items/{{ e.item_ids[0] }}/panel" hx-target="#item-panel" hx-swap="innerHTML">{{ e.title }}</a>
+        <span class="course">{{ e.course }}</span>
+        <span class="meta">from {{ e.sender }}</span>
+        {% if e.detail %}<p class="snippet">{{ e.detail }}</p>{% endif %}
+      </li>
+      {% endfor %}
+    </ul>
+    {% else %}<p class="muted">No new emails from your professors or allowlisted senders.</p>{% endif %}
+  </section>
+  {% endif %}
+
+  {% if brief.warnings %}
+  <section class="card">
+    <h2>Notes</h2>
+    <ul>{% for w in brief.warnings %}<li>{{ w }}</li>{% endfor %}</ul>
+  </section>
+  {% endif %}
+</div>

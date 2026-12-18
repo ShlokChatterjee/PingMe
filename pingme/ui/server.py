@@ -31,6 +31,7 @@ from pingme.keychain import KeychainError, keychain_name
 from pingme.paths import dev_mode
 from pingme.service import PingMeService
 from pingme.ui import forms
+from pingme.ui.screens import add_screens
 
 log = logging.getLogger(__name__)
 
@@ -101,6 +102,8 @@ def create_app(
         context.setdefault("active", name.split(".")[0])
         return templates.TemplateResponse(request, name, {"token": token, **context})
 
+    add_screens(app, service, page)
+
     # -- status --------------------------------------------------------------------
 
     def status_context() -> dict[str, Any]:
@@ -122,10 +125,6 @@ def create_app(
     @app.get("/favicon.ico")
     def favicon() -> Response:
         return Response(status_code=204)
-
-    @app.get("/")
-    def home() -> RedirectResponse:
-        return RedirectResponse("/status", status_code=303)
 
     @app.get("/status", response_class=HTMLResponse)
     def status_page(request: Request) -> HTMLResponse:
