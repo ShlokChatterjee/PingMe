@@ -28,6 +28,9 @@ MASKED_VARS = ("MOODLE_ICS_URL", "GMAIL_APP_PASSWORD", "LLM_API_KEY")
 
 WEEKDAYS = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
 
+# moodle.browser: "auto" tries Edge, then Chrome, then Playwright's bundled Chromium.
+BROWSERS = ("auto", "msedge", "chrome", "chromium")
+
 
 class ConfigError(Exception):
     """Configuration is missing or invalid. Messages name variables, never values."""
@@ -45,6 +48,7 @@ class Settings:
     # General
     timezone: str = "America/Halifax"
     moodle_base_url: str = "https://moodle31.upei.ca"
+    browser: str = "auto"
 
     # Ingestion (KTD-9, KTD-11)
     ingest_interval_hours: float = 3
@@ -91,6 +95,7 @@ class Settings:
 _YAML_FIELDS: dict[tuple[str, ...], str] = {
     ("timezone",): "timezone",
     ("moodle", "base_url"): "moodle_base_url",
+    ("moodle", "browser"): "browser",
     ("ingestion", "interval_hours"): "ingest_interval_hours",
     ("ingestion", "fresh_before_brief_minutes"): "fresh_before_brief_minutes",
     ("ingestion", "pre_brief_budget_seconds"): "pre_brief_budget_seconds",
@@ -195,6 +200,8 @@ def _validate(settings: Settings) -> None:
         ZoneInfo(settings.timezone)
     except (ZoneInfoNotFoundError, ValueError) as exc:
         raise ConfigError(f"Unknown timezone '{settings.timezone}'") from exc
+    if settings.browser not in BROWSERS:
+        raise ConfigError("moodle.browser must be one of " + ", ".join(BROWSERS))
     if settings.weekly_day not in WEEKDAYS:
         raise ConfigError("briefs.weekly_day must be one of " + ", ".join(WEEKDAYS))
     for name in ("daily_time", "weekly_time"):
