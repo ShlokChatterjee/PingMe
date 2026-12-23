@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import logging
 import secrets
+import threading
 from collections.abc import Callable
 from datetime import datetime
 from pathlib import Path
@@ -27,6 +28,7 @@ from fastapi.templating import Jinja2Templates
 
 from pingme.clock import format_local
 from pingme.config import ConfigError
+from pingme.desktop.instance import ACTIVATE_HEADER, ACTIVATE_PATH
 from pingme.keychain import KeychainError, keychain_name
 from pingme.paths import dev_mode
 from pingme.service import PingMeService
@@ -58,7 +60,13 @@ def create_app(
     on_deleted: Callable[[], None] | None = None,
     export_dir: Path | None = None,
     runner: TaskRunner | None = None,
+    activation_key: str | None = None,
+    on_show: Callable[[], None] | None = None,
+    start_at_login: Any = None,
 ) -> FastAPI:
+    """`activation_key` lets a second PingMe launch ask this one to show its window
+    (`on_show`); it grants nothing else. `start_at_login` (desktop.autostart) backs
+    the Settings toggle."""
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
     templates = Jinja2Templates(directory=str(HERE / "templates"))
     allowed_hosts = {f"127.0.0.1:{port}", f"localhost:{port}"}
@@ -77,6 +85,17 @@ def create_app(
     async def require_token(request: Request, call_next):
         if request.headers.get("host") not in allowed_hosts:
             return PlainTextResponse("Unknown host.", status_code=403)
+        if request.url.path == ACTIVATE_PATH:
+            given = request.headers.get(ACTIVATE_HEADER, "").encode("utf-8")
+            if (
+                request.method == "POST"
+                and activation_key
+                and on_show is not None
+                and secrets.compare_digest(given, activation_key.encode("utf-8"))
+            ):
+                threading.Thread(target=on_show, daemon=True).start()
+                return Response(status_code=204)
+            return PlainTextResponse("Not allowed.", status_code=403)
         query_token = request.query_params.get("token")
         if request.method == "GET" and valid(query_token):
             # First load: move the token from the address into a cookie.
@@ -154,9 +173,22 @@ def create_app(
 
     # -- settings ------------------------------------------------------------------
 
+    def start_at_login_context(notice: tuple[str, str] | None = None) -> dict[str, Any]:
+        note = ""
+        if start_at_login is None:
+            note = "This takes effect when PingMe runs as the desktop app."
+        elif not start_at_login.available:
+            note = start_at_login.why_unavailable
+        return {
+            "start_at_login_on": service.settings.start_at_login,
+            "start_at_login_note": note,
+            "start_at_login_notice": notice,
+        }
+
     def settings_context(**extra: Any) -> dict[str, Any]:
         s = service.settings
         return {
+            **start_at_login_context(),
             "sections": forms.SECTIONS,
             "values": {f.name: forms.field_value(s, f) for f in forms.ALL_FIELDS},
             "secrets": [
@@ -206,6 +238,29 @@ def create_app(
         saved = len(changes) + len(to_set) + len(to_clear)
         text = f"Saved {saved} change(s)." if saved else "Nothing changed."
         return page(request, "_settings_form.html", **settings_context(notice=("ok", text)))
+
+    @app.post("/settings/start-at-login", response_class=HTMLResponse)
+    async def save_start_at_login(request: Request) -> HTMLResponse:
+        enabled = (await request.form()).get("start_at_login") == "on"
+        try:
+            service.update_settings({("app", "start_at_login"): enabled})
+            if start_at_login is not None:
+                start_at_login.sync(enabled)
+        except (ConfigError, OSError) as exc:
+            log.warning("start at login not changed (%s)", type(exc).__name__)
+            notice = ("error", "Could not change it. Details are in the log.")
+        else:
+            on = (
+                "PingMe will start when you sign in."
+                if enabled
+                else "PingMe won't start by itself."
+            )
+            notice = ("ok", on)
+        return page(request, "_start_at_login.html", **start_at_login_context(notice))
+
+    @app.get("/senders", response_class=HTMLResponse)
+    def senders_page(request: Request) -> HTMLResponse:
+        return page(request, "senders.html", active="", senders=service.senders(mark_printed=False))
 
     @app.post("/settings/export", response_class=HTMLResponse)
     def export(request: Request) -> HTMLResponse:

@@ -14,10 +14,6 @@ from pingme.service import PingMeService
 
 log = logging.getLogger(__name__)
 
-WINDOW_SIZE = (1040, 780)
-MIN_SIZE = (720, 520)
-CLOSE_AFTER_DELETE_SECONDS = 4
-
 
 def bind_free_port() -> socket.socket:
     """A listening socket on a random free port of 127.0.0.1 (no bind race)."""
@@ -30,20 +26,40 @@ def bind_free_port() -> socket.socket:
 class LocalServer:
     """Uvicorn on a background thread, bound to a socket we already own."""
 
-    def __init__(self, service: PingMeService, on_deleted: Callable[[], None] | None = None):
+    def __init__(
+        self,
+        service: PingMeService,
+        on_deleted: Callable[[], None] | None = None,
+        start_at_login: Any = None,
+    ):
         import uvicorn
 
         from pingme.ui.server import create_app
 
         self.token = secrets.token_urlsafe(32)
+        # Lets a second launch ask this one to show its window; nothing more.
+        self.activation_key = secrets.token_urlsafe(24)
+        self.on_show: Callable[[], None] | None = None
         self.sock = bind_free_port()
         self.port = self.sock.getsockname()[1]
-        app = create_app(service, self.token, self.port, on_deleted=on_deleted)
+        app = create_app(
+            service,
+            self.token,
+            self.port,
+            on_deleted=on_deleted,
+            activation_key=self.activation_key,
+            on_show=self._show,
+            start_at_login=start_at_login,
+        )
         config = uvicorn.Config(app, log_level="warning", lifespan="off", access_log=False)
         self.server = uvicorn.Server(config)
         self.thread = threading.Thread(
             target=self.server.run, kwargs={"sockets": [self.sock]}, daemon=True
         )
+
+    def _show(self) -> None:
+        if self.on_show is not None:
+            self.on_show()
 
     @property
     def launch_url(self) -> str:
@@ -64,31 +80,57 @@ class LocalServer:
         self.sock.close()
 
 
-def run_app(service: PingMeService, open_window: bool = True, webview: Any = None) -> int:
-    window: Any = None
+AUTO: Any = object()
 
-    def close_window_soon() -> None:
-        if window is not None:
-            timer = threading.Timer(CLOSE_AFTER_DELETE_SECONDS, window.destroy)
-            timer.daemon = True
-            timer.start()
 
-    server = LocalServer(service, on_deleted=close_window_soon)
+def run_app(
+    service: PingMeService,
+    open_window: bool = True,
+    webview: Any = None,
+    start_hidden: bool = False,
+    instance: Any = None,
+    start_at_login: Any = AUTO,
+    tray_factory: Callable[[Any], Any] | None = None,
+    notifications_factory: Callable[[Any], Any] | None = None,
+) -> int:
+    """Serve the UI and run the scheduler; with a window, also the tray and notifications.
+
+    `instance` (desktop.instance.SingleInstance, already acquired) learns this
+    server's address so a second launch can show the window.
+    """
+    from pingme.desktop.app import DesktopApp
+
+    if start_at_login is AUTO:
+        from pingme.desktop.autostart import StartAtLogin
+
+        start_at_login = StartAtLogin.for_data_dir(service.settings.data_dir)
+    desktop: DesktopApp | None = None
+
+    def deleted() -> None:
+        if desktop is not None:
+            desktop.on_deleted()
+
+    server = LocalServer(service, on_deleted=deleted, start_at_login=start_at_login)
     server.start()
+    if instance is not None:
+        instance.publish(server.port, server.activation_key)
     log.info("PingMe window server on 127.0.0.1:%d", server.port)
     try:
         if open_window:
             if webview is None:
                 import webview  # pywebview
-            window = webview.create_window(
-                "PingMe",
-                server.launch_url,
-                width=WINDOW_SIZE[0],
-                height=WINDOW_SIZE[1],
-                min_size=MIN_SIZE,
+            desktop = DesktopApp(
+                service,
+                server,
+                webview,
+                start_hidden=start_hidden,
+                tray_factory=tray_factory,
+                notifications_factory=notifications_factory,
+                start_at_login=start_at_login,
             )
-            webview.start()  # blocks until the window closes
+            desktop.run()  # until Quit
         else:
+            service.start_scheduler()
             print("PingMe is running. Open this address in a browser (it holds a one-time")
             print("secret for this launch, so do not share it):")
             print(server.launch_url)

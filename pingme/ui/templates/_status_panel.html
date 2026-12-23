@@ -1,8 +1,11 @@
 <div id="status-panel" hx-get="/status/panel" hx-trigger="every 30s" hx-swap="outerHTML">
+  {% if summary.paused %}
+  <p class="banner warn" role="status">Paused from the tray icon: no checks or scheduled briefs until you choose Pause again.</p>
+  {% endif %}
   {% if summary.moodle_session == "never" %}
-  <p class="banner warn" role="status">No Moodle sign-in saved yet. Run <code>python -m pingme relogin</code> to sign in.</p>
+  <p class="banner warn" role="status">No Moodle sign-in saved yet. Choose <strong>Sign in to Moodle</strong> from the PingMe tray icon (or run <code>python -m pingme relogin</code>).</p>
   {% elif summary.moodle_session == "expired" %}
-  <p class="banner error" role="status">Your Moodle sign-in has expired. Run <code>python -m pingme relogin</code> and approve the MFA prompt.</p>
+  <p class="banner error" role="status">Your Moodle sign-in has expired. Choose <strong>Sign in to Moodle</strong> from the PingMe tray icon (or run <code>python -m pingme relogin</code>) and approve the MFA prompt.</p>
   {% endif %}
 
   <section class="card">
@@ -48,7 +51,7 @@
       <p class="muted">Briefs are sent while <code>python -m pingme run</code> is running.</p>
       {% endif %}
       {% if not summary.email_configured %}
-      <p class="banner warn">Email is not set up, so briefs cannot be sent. See <a href="/settings">Settings</a>.</p>
+      <p class="banner warn">Email is not set up, so briefs arrive only as desktop notifications. See <a href="/settings">Settings</a>.</p>
       {% endif %}
     </section>
   </div>
@@ -56,7 +59,7 @@
   {% if summary.pending_new_teachers %}
   <section class="card">
     <h2>New teachers</h2>
-    <p>Add these to your Outlook rule (then run <code>python -m pingme senders</code>):</p>
+    <p>Add these to your Outlook rule (<a href="/senders">see the address list</a>):</p>
     <ul>{% for t in summary.pending_new_teachers %}<li>{{ t }}</li>{% endfor %}</ul>
   </section>
   {% endif %}

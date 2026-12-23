@@ -15,7 +15,7 @@ from pingme.clock import iso
 from pingme.config import load_settings
 from pingme.keychain import SERVICE
 from pingme.service import PingMeService
-from pingme.ui.launcher import LocalServer, run_app
+from pingme.ui.launcher import LocalServer
 from pingme.ui.server import TOKEN_COOKIE, TOKEN_HEADER, create_app
 
 PORT = 8765
@@ -321,7 +321,8 @@ def test_local_server_binds_loopback_on_a_free_port(ui):
     assert server.sock.getsockname()[0] == "127.0.0.1"
     server.start()
     try:
-        with httpx.Client(follow_redirects=True) as http:
+        # The first page imports the Claude SDK, which can take seconds on Windows.
+        with httpx.Client(follow_redirects=True, timeout=30) as http:
             assert http.get(f"http://127.0.0.1:{server.port}/status").status_code == 403
             response = http.get(server.launch_url)
             assert response.status_code == 200
@@ -331,23 +332,109 @@ def test_local_server_binds_loopback_on_a_free_port(ui):
     assert not server.thread.is_alive()
 
 
-def test_run_app_opens_the_window_with_the_launch_url(ui):
-    class FakeWebview:
-        def __init__(self):
-            self.windows = []
+# -- desktop app hooks (phase 7) -------------------------------------------------------------
 
-        def create_window(self, title, url, **kwargs):
-            self.windows.append((title, url, kwargs))
-            return object()
 
-        def start(self):
-            title, url, _ = self.windows[0]
-            # The page loads through the real server before the window "closes".
-            assert httpx.get(url, follow_redirects=True).status_code == 200
+class FakeStartAtLogin:
+    def __init__(self, available=True):
+        self.available = available
+        self.why_unavailable = "Start at login is set only for the normal PingMe data folder."
+        self.synced: list[bool] = []
 
-    fake = FakeWebview()
-    assert run_app(ui.service, webview=fake) == 0
-    title, url, kwargs = fake.windows[0]
-    assert title == "PingMe"
-    assert url.startswith("http://127.0.0.1:") and "?token=" in url
-    assert kwargs["min_size"] == (720, 520)
+    def sync(self, enabled):
+        self.synced.append(enabled)
+        return "enabled" if enabled else "disabled"
+
+
+def desktop_ui(ui, start_at_login=None, shown=None):
+    app = create_app(
+        ui.service,
+        TOKEN,
+        PORT,
+        activation_key="activate-123",
+        on_show=(lambda: shown.append(True)) if shown is not None else None,
+        start_at_login=start_at_login,
+    )
+    return signed_in(TestClient(app, base_url=f"http://127.0.0.1:{PORT}"))
+
+
+def test_start_at_login_toggle_saves_and_applies(ui):
+    login = FakeStartAtLogin()
+    client = desktop_ui(ui, start_at_login=login)
+    page = client.get("/settings").text
+    assert "Start PingMe when I sign in to this computer" in page
+    assert 'name="start_at_login" checked' in page  # on by default
+
+    off = post(client, "/settings/start-at-login", {}).text
+    assert "start by itself" in off and 'name="start_at_login" checked' not in off
+    assert login.synced == [False]
+    stored = json.loads((ui.data_dir / "settings.json").read_text(encoding="utf-8"))
+    assert stored["app"] == {"start_at_login": False}
+    assert ui.service.settings.start_at_login is False
+
+    on = post(client, "/settings/start-at-login", {"start_at_login": "on"}).text
+    assert "will start when you sign in" in on and login.synced == [False, True]
+
+
+def test_start_at_login_explains_when_it_is_not_managed(ui):
+    unmanaged = desktop_ui(ui, start_at_login=FakeStartAtLogin(available=False))
+    assert "only for the normal PingMe data folder" in unmanaged.get("/settings").text
+    no_app = desktop_ui(ui)
+    assert "takes effect when PingMe runs as the desktop app" in no_app.get("/settings").text
+
+
+def test_activation_endpoint_only_shows_the_window(ui):
+    shown: list[bool] = []
+    app = create_app(
+        ui.service, TOKEN, PORT, activation_key="activate-123", on_show=lambda: shown.append(True)
+    )
+    raw = TestClient(app, base_url=f"http://127.0.0.1:{PORT}")  # no launch token at all
+    assert raw.post("/instance/show").status_code == 403
+    assert raw.post("/instance/show", headers={"X-PingMe-Activate": "wrong"}).status_code == 403
+    assert (
+        raw.get("/instance/show", headers={"X-PingMe-Activate": "activate-123"}).status_code == 403
+    )
+    assert (
+        raw.post("/instance/show", headers={"X-PingMe-Activate": "activate-123"}).status_code == 204
+    )
+    # The key opens nothing else.
+    assert raw.get("/status", headers={"X-PingMe-Activate": "activate-123"}).status_code == 403
+    import time
+
+    deadline = time.monotonic() + 3
+    while not shown and time.monotonic() < deadline:
+        time.sleep(0.02)
+    assert shown == [True]
+    no_key = TestClient(create_app(ui.service, TOKEN, PORT), base_url=f"http://127.0.0.1:{PORT}")
+    assert no_key.post("/instance/show", headers={"X-PingMe-Activate": ""}).status_code == 403
+
+
+def test_senders_page_outside_the_wizard(ui, clock):
+    from pingme.sender_list import store_outline_contacts
+    from pingme.storage.models import Teacher
+
+    store_outline_contacts(
+        ui.service.db,
+        "CS 2910",
+        [
+            Teacher(
+                "CS 2910", "Grace Hopper", "ghopper@upei.ca", role="instructor", source="outline"
+            )
+        ],
+        clock,
+    )
+    client = signed_in(ui.client)
+    page = client.get("/senders").text
+    assert "ghopper@upei.ca" in page and 'data-copy="sender-list"' in page
+    assert 'class="steps"' not in page  # the normal window, not the wizard
+    status = client.get("/status").text
+    assert 'href="/senders"' in status
+
+
+def test_status_shows_pause_and_tray_sign_in(ui):
+    client = signed_in(ui.client)
+    page = client.get("/status").text
+    assert "Sign in to Moodle</strong> from the PingMe tray icon" in page
+    assert "Paused from the tray" not in page
+    ui.service.pause()
+    assert "Paused from the tray" in client.get("/status/panel").text
