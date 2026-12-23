@@ -1,25 +1,7 @@
 {% extends "setup/_layout.html" %}
 {% block step %}
 <h1>Professor email</h1>
-<p>UPEI blocks apps from reading Outlook, so PingMe reads a separate Gmail instead. An Outlook rule forwards only your teachers' messages there.</p>
-<ol>
-  <li>Open Outlook on the web: Settings, Mail, Rules, Add new rule.</li>
-  <li>Condition: <strong>From</strong>, then paste the addresses below.</li>
-  <li>Action: <strong>Redirect to</strong> your PingMe Gmail (redirect, not forward, so PingMe knows who sent it).</li>
-</ol>
-{% if senders.addresses or senders.domains %}
-<pre id="sender-list" class="preview">{{ (senders.addresses + senders.domains) | join("; ") }}</pre>
-<button type="button" data-copy="sender-list">Copy addresses</button>
-{% else %}
-<p class="notice error">No teacher addresses yet. UPEI Moodle rarely shows them; setting up grade weights reads them from course outlines.</p>
-{% endif %}
-{% if senders.missing_email %}
-<p>No address known for: {% for t in senders.missing_email %}{{ t.name }} ({{ t.course }}){% if not loop.last %}, {% endif %}{% endfor %}.</p>
-{% endif %}
-<div class="actions">
-  <button type="button" class="primary" hx-post="/setup/senders/done" hx-target="#senders-result" hx-swap="innerHTML">I've added the rule</button>
-</div>
-<div id="senders-result" aria-live="polite"></div>
+{% include "_senders_body.html" %}
 <div class="actions nav-actions">
   <a href="/setup/finish">Back to the first check</a>
 </div>
