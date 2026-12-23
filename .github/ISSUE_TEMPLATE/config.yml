@@ -1,0 +1,5 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Beta testers guide
+    url: https://github.com/ShlokChatterjee/PingMe/blob/main/Docs/beta-testers.md
+    about: Install, first-run setup, what to expect, and how to report problems.

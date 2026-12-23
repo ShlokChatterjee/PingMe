@@ -68,6 +68,10 @@ To remove PingMe, use Settings, Delete all data first if you want your data gone
 then uninstall it from Windows Settings, Apps. Uninstalling keeps your data in
 `%LOCALAPPDATA%\PingMe` in case you reinstall.
 
+Beta testers: see [Docs/beta-testers.md](Docs/beta-testers.md) for what to expect
+and how to report problems (Settings, Send feedback opens a prefilled GitHub issue
+with personal data removed; issues are public).
+
 Your computer has to be on (or wake up) for briefs to go out: a brief missed while it
 slept is sent within 3 hours of waking, and skipped after that.
 

@@ -65,11 +65,13 @@ dd { margin: 0; }
 .pill.expired { background: var(--err-bg); color: var(--err); }
 
 .banner, .notice { padding: 10px 14px; border-radius: 8px; margin: 0 0 12px; }
-.banner.warn { background: var(--warn-bg); color: var(--warn); }
+.banner.warn, .notice.warn { background: var(--warn-bg); color: var(--warn); }
 .banner.info { background: var(--info-bg); color: var(--info); display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
 .banner.error, .notice.error { background: var(--err-bg); color: var(--err); }
 .notice.ok { background: var(--ok-bg); color: var(--ok); }
-#logs-notice .notice, #export-result .notice, #delete-result .notice { margin-top: 12px; }
+#logs-notice .notice, #export-result .notice, #delete-result .notice, #feedback-result .notice { margin-top: 12px; }
+#feedback details { margin: 0 0 12px; }
+#feedback .preview { white-space: pre-wrap; }
 
 fieldset { border: none; border-top: 1px solid var(--line); margin: 0 0 8px; padding: 14px 0 4px; }
 fieldset:first-of-type { border-top: none; padding-top: 0; }
