@@ -35,6 +35,7 @@ dependencies = [
 
 [project.optional-dependencies]
 dev = ["pytest>=8", "ruff>=0.5"]
+build = ["pyinstaller>=6.10"]
 
 [project.scripts]
 pingme = "pingme.cli:main"

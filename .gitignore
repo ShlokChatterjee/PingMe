@@ -13,6 +13,7 @@ __pycache__/
 .ruff_cache/
 *.egg-info/
 build/
+dist/
 
 # Claude Code local settings
 .claude/settings.local.json
