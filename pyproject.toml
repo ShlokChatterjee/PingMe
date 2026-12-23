@@ -28,6 +28,9 @@ dependencies = [
     "python-multipart>=0.0.9",
     "pywebview>=5.0",
     "tzlocal>=5.0",
+    "pystray>=0.19",
+    "pillow>=10.1",
+    "desktop-notifier>=6.0",
 ]
 
 [project.optional-dependencies]
