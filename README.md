@@ -180,7 +180,25 @@ one (with a 5-minute limit).
 ```bash
 python -m pingme app              # PingMe in a window
 python -m pingme app --no-window  # serve it and print a one-time address instead
+python -m pingme app --hidden     # start in the tray only (what start at login runs)
 ```
+
+The app keeps running in the tray when you close the window; only **Quit** in the
+tray menu ends it. The tray icon is green when everything is up to date, amber when
+data is stale or a source keeps failing, and red when Moodle needs a sign-in. Its
+menu has Open PingMe, Send today's brief now, Sign in to Moodle, Pause (no checks or
+scheduled briefs until you untick it) and Quit. Only one copy runs per data folder:
+launching it again shows the open window, and `pingme run` refuses to start next to
+it, so no brief goes out twice.
+
+PingMe starts at login, hidden in the tray (a `HKCU\...\Run` value on Windows, a
+LaunchAgent on macOS). It is on by default; turn it off under Settings, Desktop. It
+is never registered in dev mode or with `--data-dir`.
+
+Desktop notifications appear when a brief is ready (every brief, whether or not
+email is set up; click to open it), when the Moodle sign-in expires (click to sign
+in again), and when a new teacher appears (click to see the Outlook address list).
+Without email, briefs reach you only as notifications and in the window.
 
 The first time, the window opens the setup wizard; it reappears until you finish
 it. After that it has:
