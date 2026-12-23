@@ -139,6 +139,9 @@ class StatusSummary:
     email_configured: bool
     moodle_session_saved: bool = False
     log_folder: Path | None = None
+    paused: bool = False
+    # Sources that have what they need to run (a calendar URL, a Gmail login).
+    configured_sources: tuple[str, ...] = SOURCES
 
     @property
     def needs_sign_in(self) -> bool:
@@ -186,6 +189,9 @@ class PingMeService:
         self._settings_loader = settings_loader
         self._opener = opener or open_folder
         self._link_opener = link_opener or open_link
+        # Desktop notifications (pingme.desktop.notify), set by the desktop app.
+        self.notifications: Any = None
+        self._paused = False
         # Last summary written per brief kind, keyed by the facts Claude was given, so
         # reopening Today does not ask Claude again until something changes.
         self._summaries: dict[str, tuple[str, str, list[str | None]]] = {}
@@ -229,12 +235,24 @@ class PingMeService:
     def ingestor(self) -> Any:
         """One ingestor, so its lock keeps scheduler and manual cycles from overlapping."""
         if self._ingestor is None:
-            from pingme.ingest import EmailNotifier, Ingestor
+            from pingme.ingest import EmailNotifier, Ingestor, NotifierGroup
 
-            notify = bool(self.settings.briefing_recipient)
-            notifier = EmailNotifier(self.sender, self.settings) if notify else None
+            channels: list[Any] = []
+            if self.settings.briefing_recipient:
+                channels.append(EmailNotifier(self.sender, self.settings))
+            if self.notifications is not None:
+                from pingme.desktop.notify import DesktopIngestNotices
+
+                channels.append(DesktopIngestNotices(self.notifications))
+            notifier = NotifierGroup(channels) if channels else None
             self._ingestor = Ingestor(self.db, self.settings, self.clock, notifier=notifier)
         return self._ingestor
+
+    def set_notifications(self, notifications: Any) -> None:
+        """Use desktop notifications for briefs, Moodle sign-in and new teachers."""
+        self.notifications = notifications
+        if "_ingestor" in self._rebuild:
+            self._ingestor = None  # rebuilt with the new channel
 
     # -- ingestion and briefs ---------------------------------------------------------
 
@@ -328,7 +346,14 @@ class PingMeService:
             lambda deadline: self.ingest(deadline),
             self.llm,
             self.sender,
+            notify=self._brief_notice if self.notifications is not None else None,
         )
+
+    def _brief_notice(self, brief: Briefing, email: str) -> bool:
+        from pingme.desktop.notify import brief_notice
+
+        self.notifications.notify(brief_notice(brief, email))
+        return True
 
     # -- Moodle session ---------------------------------------------------------------
 
@@ -521,8 +546,15 @@ class PingMeService:
     # -- status -----------------------------------------------------------------------
 
     def status(self) -> StatusSummary:
+        from pingme.delivery.email_sender import email_configured
         from pingme.sender_list import pending_new_teachers
 
+        s = self.settings
+        configured = ["moodle"]
+        if s.moodle_ics_url:
+            configured.append("moodle_ics")
+        if s.gmail_address and s.gmail_app_password:
+            configured.append("gmail")
         last = {}
         for kind in ("daily", "weekly"):
             row = self.db.last_delivered_briefing(kind)
@@ -535,13 +567,11 @@ class PingMeService:
             pending_new_teachers=[f"{t.name} ({t.course})" for t in pending_new_teachers(self.db)],
             scheduler_running=self.scheduler_running,
             llm_configured=bool(self.settings.llm_api_key),
-            email_configured=bool(
-                self.settings.gmail_address
-                and self.settings.gmail_app_password
-                and self.settings.briefing_recipient
-            ),
-            moodle_session_saved=self.settings.browser_state_path.is_file(),
+            email_configured=email_configured(s),
+            moodle_session_saved=s.browser_state_path.is_file(),
             log_folder=self.log_folder,
+            paused=self._paused,
+            configured_sources=tuple(c for c in SOURCES if c in configured),
         )
 
     def next_runs(self) -> dict[str, datetime | None]:
@@ -680,7 +710,7 @@ class PingMeService:
         for name in self._rebuild:
             setattr(self, name, None)
         if running:
-            self.start_scheduler()
+            self.start_scheduler(ingest_now=False)
         return new
 
     def update_settings(self, changes: Mapping[tuple[str, ...], Any]) -> Settings:
@@ -803,8 +833,11 @@ class PingMeService:
     def scheduler_running(self) -> bool:
         return self._scheduler is not None and self._scheduler.running
 
-    def start_scheduler(self, scheduler: Any = None) -> Any:
-        """Start ingestion and briefs in the background; returns the scheduler."""
+    def start_scheduler(self, scheduler: Any = None, ingest_now: bool = True) -> Any:
+        """Start ingestion and briefs in the background; returns the scheduler.
+
+        `ingest_now` runs one ingestion straight away (at launch, not on a reload).
+        """
         from pingme.scheduler.jobs import configure_scheduler, make_background_scheduler
 
         if self.scheduler_running:
@@ -815,8 +848,12 @@ class PingMeService:
             self.settings,
             self._ingest_job,
             self._brief_job,
+            ingest_now=ingest_now,
         )
-        self._scheduler.start()
+        if self._paused:
+            self._scheduler.start(paused=True)
+        else:
+            self._scheduler.start()
         s = self.settings
         log.info(
             "PingMe running: ingestion every %s h, daily brief %s, weekly brief %s %s (%s)",
@@ -827,6 +864,23 @@ class PingMeService:
             s.timezone,
         )
         return self._scheduler
+
+    @property
+    def paused(self) -> bool:
+        return self._paused
+
+    def pause(self) -> None:
+        """Stop checking and sending briefs until resume() (briefs sent by hand still go)."""
+        self._paused = True
+        if self.scheduler_running:
+            self._scheduler.pause()
+        log.info("paused: no checks or scheduled briefs until resumed")
+
+    def resume(self) -> None:
+        self._paused = False
+        if self.scheduler_running:
+            self._scheduler.resume()
+        log.info("resumed")
 
     def _ingest_job(self) -> None:
         self.ingest()
