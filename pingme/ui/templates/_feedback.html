@@ -1,0 +1,17 @@
+<section id="feedback" class="card">
+  <h2>Send feedback</h2>
+  <p>Something broke, confused you, or worked well? This opens a new feedback form on PingMe's GitHub page in your browser, already filled in with the details below. You add what happened, check it, and submit.</p>
+  <p class="notice warn">GitHub issues are <strong>public</strong>. Don't paste course content, emails, grades or names. The details below have personal data removed; read them before you submit, and delete anything you'd rather not share.</p>
+  <details>
+    <summary>What will be included</summary>
+    <pre class="preview">PingMe {{ feedback.version }}
+{{ feedback.system }}
+
+Recent warnings and errors:
+{{ feedback.log or "(none)" }}</pre>
+  </details>
+  <div class="actions">
+    <button type="button" class="primary" hx-post="/feedback/open" hx-target="#feedback-result" hx-swap="innerHTML">Send feedback</button>
+  </div>
+  <div id="feedback-result" aria-live="polite"></div>
+</section>

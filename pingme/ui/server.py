@@ -30,6 +30,7 @@ from pingme import __version__
 from pingme.clock import format_local
 from pingme.config import ConfigError
 from pingme.desktop.instance import ACTIVATE_HEADER, ACTIVATE_PATH
+from pingme.feedback import build_report
 from pingme.keychain import KeychainError, keychain_name
 from pingme.paths import dev_mode
 from pingme.service import PingMeService
@@ -198,6 +199,7 @@ def create_app(
         return {
             **start_at_login_context(),
             **check_updates_context(),
+            "feedback": build_report(service),
             "sections": forms.SECTIONS,
             "values": {f.name: forms.field_value(s, f) for f in forms.ALL_FIELDS},
             "secrets": [
@@ -287,6 +289,16 @@ def create_app(
             if enabled and updates is not None:
                 threading.Thread(target=updates.check, daemon=True).start()
         return page(request, "_check_updates.html", **check_updates_context(notice))
+
+    @app.post("/feedback/open", response_class=HTMLResponse)
+    def open_feedback(request: Request) -> HTMLResponse:
+        service.open_web_page(build_report(service).issue_url())
+        return page(
+            request,
+            "_notice.html",
+            kind="ok",
+            text="Opened the feedback form in your browser. Check it, then submit.",
+        )
 
     @app.post("/update/open", response_class=HTMLResponse)
     def open_update(request: Request) -> HTMLResponse:

@@ -488,3 +488,20 @@ def test_no_banner_without_an_update_or_when_turned_off(ui):
     assert "update-banner" not in client.get("/status").text
     assert "No update is known" in post(client, "/update/open").text
     assert links == []
+
+
+# -- feedback ---------------------------------------------------------------------
+
+
+def test_settings_offers_feedback_with_a_preview_and_opens_a_prefilled_issue(ui):
+    links: list[str] = []
+    ui.service._link_opener = links.append
+    client = signed_in(ui.client)
+    page = client.get("/settings").text
+    assert "Send feedback" in page and "GitHub issues are <strong>public</strong>" in page
+    assert "Recent warnings and errors:" in page
+
+    assert "Opened the feedback form" in post(client, "/feedback/open").text
+    assert len(links) == 1
+    assert links[0].startswith("https://github.com/ShlokChatterjee/PingMe/issues/new?")
+    assert "template=beta-feedback.yml" in links[0]
