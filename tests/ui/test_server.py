@@ -438,3 +438,53 @@ def test_status_shows_pause_and_tray_sign_in(ui):
     assert "Paused from the tray" not in page
     ui.service.pause()
     assert "Paused from the tray" in client.get("/status/panel").text
+
+
+# -- update banner ----------------------------------------------------------------
+
+
+class FakeUpdates:
+    def __init__(self, available=None):
+        self.available = available
+        self.checks = 0
+
+    def check(self):
+        self.checks += 1
+        return self.available
+
+
+def updates_ui(ui, updates, opened_links):
+    ui.service._link_opener = opened_links.append
+    app = create_app(ui.service, TOKEN, PORT, updates=updates)
+    return signed_in(TestClient(app, base_url=f"http://127.0.0.1:{PORT}"))
+
+
+def test_update_banner_shows_a_newer_release_and_opens_its_page(ui):
+    from pingme.updates import Update
+
+    links: list[str] = []
+    release = Update("9.0.0", "https://github.com/ShlokChatterjee/PingMe/releases/tag/v9.0.0")
+    client = updates_ui(ui, FakeUpdates(release), links)
+    page = client.get("/status").text
+    assert "PingMe 9.0.0 is available." in page and 'data-dismiss="update-banner"' in page
+    assert "Opened the download page" in post(client, "/update/open").text
+    assert links == [release.url]
+
+
+def test_no_banner_without_an_update_or_when_turned_off(ui):
+    from pingme.updates import Update
+
+    links: list[str] = []
+    assert "update-banner" not in updates_ui(ui, FakeUpdates(), links).get("/status").text
+
+    updates = FakeUpdates(Update("9.0.0", "https://github.com/ShlokChatterjee/PingMe/releases"))
+    client = updates_ui(ui, updates, links)
+    settings_page = client.get("/settings").text
+    assert 'name="check_updates" checked' in settings_page  # on by default
+    off = post(client, "/settings/check-updates", {}).text
+    assert 'name="check_updates" checked' not in off and "Saved." in off
+    stored = json.loads((ui.data_dir / "settings.json").read_text(encoding="utf-8"))
+    assert stored["app"] == {"check_updates": False}
+    assert "update-banner" not in client.get("/status").text
+    assert "No update is known" in post(client, "/update/open").text
+    assert links == []

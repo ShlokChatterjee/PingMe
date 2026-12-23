@@ -1,0 +1,9 @@
+<form id="check-updates" class="card" hx-post="/settings/check-updates" hx-target="#check-updates" hx-swap="outerHTML" hx-trigger="change">
+  <h2>App updates</h2>
+  <label class="inline">
+    <input type="checkbox" name="check_updates" {% if check_updates_on %}checked{% endif %}>
+    Tell me when a new version of PingMe is out
+  </label>
+  <p class="muted">PingMe {{ version }}. Once a day it asks GitHub for the latest release number; nothing about you is sent. Installing an update is up to you.</p>
+  {% if check_updates_notice %}<p class="notice {{ check_updates_notice[0] }}" role="status">{{ check_updates_notice[1] }}</p>{% endif %}
+</form>

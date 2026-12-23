@@ -26,6 +26,7 @@ from fastapi.responses import HTMLResponse, PlainTextResponse, RedirectResponse,
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
+from pingme import __version__
 from pingme.clock import format_local
 from pingme.config import ConfigError
 from pingme.desktop.instance import ACTIVATE_HEADER, ACTIVATE_PATH
@@ -63,10 +64,11 @@ def create_app(
     activation_key: str | None = None,
     on_show: Callable[[], None] | None = None,
     start_at_login: Any = None,
+    updates: Any = None,
 ) -> FastAPI:
     """`activation_key` lets a second PingMe launch ask this one to show its window
     (`on_show`); it grants nothing else. `start_at_login` (desktop.autostart) backs
-    the Settings toggle."""
+    the Settings toggle. `updates` (pingme.updates.UpdateChecker) feeds the banner."""
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
     templates = Jinja2Templates(directory=str(HERE / "templates"))
     allowed_hosts = {f"127.0.0.1:{port}", f"localhost:{port}"}
@@ -127,8 +129,14 @@ def create_app(
 
     app.mount("/static", StaticFiles(directory=str(HERE / "static")), name="static")
 
+    def available_update() -> Any:
+        if updates is None or not service.settings.check_updates:
+            return None
+        return updates.available
+
     def page(request: Request, name: str, **context: Any) -> HTMLResponse:
         context.setdefault("active", name.split(".")[0])
+        context.setdefault("update", available_update())
         return templates.TemplateResponse(request, name, {"token": token, **context})
 
     add_screens(app, service, page)
@@ -189,6 +197,7 @@ def create_app(
         s = service.settings
         return {
             **start_at_login_context(),
+            **check_updates_context(),
             "sections": forms.SECTIONS,
             "values": {f.name: forms.field_value(s, f) for f in forms.ALL_FIELDS},
             "secrets": [
@@ -257,6 +266,35 @@ def create_app(
             )
             notice = ("ok", on)
         return page(request, "_start_at_login.html", **start_at_login_context(notice))
+
+    def check_updates_context(notice: tuple[str, str] | None = None) -> dict[str, Any]:
+        return {
+            "check_updates_on": service.settings.check_updates,
+            "check_updates_notice": notice,
+            "version": __version__,
+        }
+
+    @app.post("/settings/check-updates", response_class=HTMLResponse)
+    async def save_check_updates(request: Request) -> HTMLResponse:
+        enabled = (await request.form()).get("check_updates") == "on"
+        try:
+            service.update_settings({("app", "check_updates"): enabled})
+        except ConfigError as exc:
+            log.warning("update check setting not changed (%s)", type(exc).__name__)
+            notice = ("error", "Could not change it. Details are in the log.")
+        else:
+            notice = ("ok", "Saved.")
+            if enabled and updates is not None:
+                threading.Thread(target=updates.check, daemon=True).start()
+        return page(request, "_check_updates.html", **check_updates_context(notice))
+
+    @app.post("/update/open", response_class=HTMLResponse)
+    def open_update(request: Request) -> HTMLResponse:
+        update = available_update()
+        if update is None:
+            return page(request, "_notice.html", kind="error", text="No update is known.")
+        service.open_web_page(update.url)
+        return page(request, "_notice.html", kind="ok", text="Opened the download page.")
 
     @app.get("/senders", response_class=HTMLResponse)
     def senders_page(request: Request) -> HTMLResponse:

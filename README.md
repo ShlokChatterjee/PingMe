@@ -46,134 +46,30 @@ blocks Outlook IMAP and Graph. So PingMe:
 More detail: [Docs/Architecture.md](Docs/Architecture.md). Requirements and
 decisions: [docs/plans/2026-12-15-001-feat-pingme-v1-plan.md](docs/plans/2026-12-15-001-feat-pingme-v1-plan.md).
 
-## Setup
+## Install (students)
 
-You need Python 3.11+, a computer with a screen for the Moodle login, and about
-twenty minutes.
+1. Download **PingMe-Setup-x.y.z.exe** from the latest
+   [GitHub Release](https://github.com/ShlokChatterjee/PingMe/releases/latest)
+   (Windows 10 or 11).
+2. Run it. It installs for your Windows account only, so it doesn't ask for an
+   administrator password.
+3. **Windows SmartScreen warning.** PingMe isn't code-signed yet, so Windows may show
+   "Windows protected your PC". Click **More info**, check that the app is
+   `PingMe-Setup-x.y.z.exe` (publisher: Unknown publisher), then **Run anyway**. If
+   your browser warns that the download is uncommon, choose **Keep**. Only do this
+   for a file you downloaded from the Releases page above.
+4. PingMe opens the setup wizard: sign in to Moodle (approve the MFA prompt), check
+   the calendar feed it finds for you, choose where briefs go, and set the schedule.
 
-The easiest way is the setup wizard: install (step 1), then run
-`python -m pingme app`. On first run the window walks you through signing in to
-Moodle, connecting the calendar feed (generated for you), where briefs go with a
-test email, the schedule, optional extras, and a first check with a preview of
-your daily brief. The steps below do the same from the command line.
+After setup, PingMe lives in the tray and starts when you sign in to Windows (you can
+turn that off in Settings). When a new version is out, a banner in the window links
+to its download page; run the new installer over the old one and your data stays.
+To remove PingMe, use Settings, Delete all data first if you want your data gone,
+then uninstall it from Windows Settings, Apps. Uninstalling keeps your data in
+`%LOCALAPPDATA%\PingMe` in case you reinstall.
 
-### 1. Install
-
-```bash
-git clone https://github.com/ShlokChatterjee/PingMe.git
-cd PingMe
-python -m venv .venv
-source .venv/bin/activate        # Windows: .venv\Scripts\activate
-pip install -e ".[dev]"
-playwright install chromium
-```
-
-PingMe keeps its database, Moodle session, outlines, log, and `settings.json` in your
-user data folder (`%LOCALAPPDATA%\PingMe` on Windows, `~/Library/Application
-Support/PingMe` on macOS, `~/.local/share/PingMe` on Linux). Secrets go to the OS
-keychain (Windows Credential Manager, macOS Keychain). `python -m pingme settings show`
-prints the folder and what is set, never a secret. `--data-dir PATH` uses another
-folder.
-
-Each value below is stored with `python -m pingme settings set NAME`, which prompts
-for it (secrets without echoing) and saves it in the right place.
-
-### 2. Create the PingMe Gmail
-
-1. Create a new Gmail account just for PingMe (it will hold copies of your course
-   mail, so do not reuse a personal one).
-2. Turn on **2-Step Verification** (Google Account > Security).
-3. Create an **app password** (Google Account > Security > App passwords).
-4. In Gmail settings, make sure **IMAP access** is on.
-5. Store `GMAIL_ADDRESS`, `GMAIL_APP_PASSWORD`, and `BRIEFING_RECIPIENT` (the inbox
-   where you want briefs, such as your personal email; not the PingMe Gmail):
-   `python -m pingme settings set GMAIL_APP_PASSWORD`, and so on.
-
-### 3. Moodle calendar feed
-
-The setup wizard gets this address for you from your Moodle sign-in. By hand, in Moodle: **Calendar > Export calendar**, choose *All events* and a range of
-*Recent and next 60 days*, then **Get calendar URL**. Store it with
-`python -m pingme settings set MOODLE_ICS_URL`. It contains a private token, so treat it like a password; if it
-leaks, regenerate it in the same place.
-
-### 4. Claude API key
-
-Create an API key in the [Claude Console](https://platform.claude.com) and store it
-with `python -m pingme settings set LLM_API_KEY`. Briefs use Claude Haiku 5.5 and
-grade extraction uses Claude Sonnet 5.5; both are configurable in `settings.json`. Without a key, briefs still send,
-without the written summary.
-
-### 5. First Moodle login
-
-```bash
-python -m pingme relogin
-```
-
-A browser window opens at Moodle. Log in, approve the MFA prompt, and the window
-closes by itself once your dashboard loads. The session is saved to
-`data/browser_state/moodle.json`, a live credential that is git-ignored.
-
-PingMe opens UPEI's Moodle at `https://moodle31.upei.ca`. If UPEI moves it, set
-`moodle.base_url` in `config.yaml`; when a login times out, `relogin` prints the
-address the browser reached.
-
-### 6. First ingestion
-
-```bash
-python -m pingme ingest --once
-```
-
-You should see a line per source, for example
-`moodle: 23 items, 23 new, 0 modified, 0 removed`.
-
-### 7. Grade weights and teacher emails (once per semester)
-
-```bash
-python -m pingme grades import
-```
-
-For each course, PingMe finds the outline on the course page and reads it. It
-proposes a grade breakdown with a weight for each Moodle assignment; confirm, edit,
-or skip each course. Only confirmed weights affect ranking; unconfirmed courses are
-ranked by due date. Use `--file outline.pdf --course "CS 2910"` for an outline you
-downloaded yourself, and `grades show` to review.
-
-The same pass records the instructors and TAs the outline names, with their email
-addresses. UPEI Moodle shows students few teachers and no addresses, so outlines
-are where the sender list gets them. An address is kept only if it is written in
-the outline.
-
-### 8. The Outlook redirect rule
-
-```bash
-python -m pingme allowlist add registrar@upei.ca --label registrar   # optional extras
-python -m pingme allowlist add coop.upei.ca --label "co-op office"   # a whole domain
-python -m pingme senders
-```
-
-`senders` prints your teachers' addresses plus the allowlist. In Outlook on the web:
-**Settings > Mail > Rules > Add new rule**:
-
-- Condition: **From**, paste the addresses.
-- Action: **Redirect to** your PingMe Gmail. Use *Redirect*, not *Forward*: a
-  redirect keeps the professor as the sender, which is how PingMe tags mail by course.
-
-Teachers with no known address are listed separately; add them with
-`allowlist add <address> --label "<course>"`. When a new teacher or address appears
-(in Moodle or a re-imported outline), PingMe emails you and notes it in every brief
-until you run `senders` again.
-
-### 9. Preview, then run
-
-```bash
-python -m pingme brief daily --dry-run   # print the brief without sending
-python -m pingme brief daily             # send one now
-python -m pingme run                     # start the scheduler
-```
-
-`run` ingests immediately, then every 3 hours, and sends the briefs on schedule.
-Before each brief, if the last ingestion is more than an hour old, it runs a fresh
-one (with a 5-minute limit).
+Your computer has to be on (or wake up) for briefs to go out: a brief missed while it
+slept is sent within 3 hours of waking, and skipped after that.
 
 ## Desktop window
 
@@ -312,11 +208,162 @@ the real keychain or data folder.
 
 ## Development
 
+### Developer setup (from source)
+
+You need Python 3.11+, a computer with a screen for the Moodle login, and about
+twenty minutes.
+
+Students should use the installer (see [Install (students)](#install-students));
+this is for working on PingMe itself. The easiest way is the setup wizard: install
+(step 1), then run `python -m pingme app`. On first run the window walks you
+through signing in to Moodle, connecting the calendar feed (generated for you),
+where briefs go with a test email, the schedule, optional extras, and a first check
+with a preview of your daily brief. The steps below do the same from the command
+line.
+
+#### 1. Install
+
 ```bash
-pytest                  # never contacts UPEI, Gmail, or Claude
+git clone https://github.com/ShlokChatterjee/PingMe.git
+cd PingMe
+python -m venv .venv
+source .venv/bin/activate        # Windows: .venv\Scripts\activate
+pip install -e ".[dev]"
+playwright install chromium
+```
+
+PingMe keeps its database, Moodle session, outlines, log, and `settings.json` in your
+user data folder (`%LOCALAPPDATA%\PingMe` on Windows, `~/Library/Application
+Support/PingMe` on macOS, `~/.local/share/PingMe` on Linux). Secrets go to the OS
+keychain (Windows Credential Manager, macOS Keychain). `python -m pingme settings show`
+prints the folder and what is set, never a secret. `--data-dir PATH` uses another
+folder.
+
+Each value below is stored with `python -m pingme settings set NAME`, which prompts
+for it (secrets without echoing) and saves it in the right place.
+
+#### 2. Create the PingMe Gmail
+
+1. Create a new Gmail account just for PingMe (it will hold copies of your course
+   mail, so do not reuse a personal one).
+2. Turn on **2-Step Verification** (Google Account > Security).
+3. Create an **app password** (Google Account > Security > App passwords).
+4. In Gmail settings, make sure **IMAP access** is on.
+5. Store `GMAIL_ADDRESS`, `GMAIL_APP_PASSWORD`, and `BRIEFING_RECIPIENT` (the inbox
+   where you want briefs, such as your personal email; not the PingMe Gmail):
+   `python -m pingme settings set GMAIL_APP_PASSWORD`, and so on.
+
+#### 3. Moodle calendar feed
+
+The setup wizard gets this address for you from your Moodle sign-in. By hand, in Moodle: **Calendar > Export calendar**, choose *All events* and a range of
+*Recent and next 60 days*, then **Get calendar URL**. Store it with
+`python -m pingme settings set MOODLE_ICS_URL`. It contains a private token, so treat it like a password; if it
+leaks, regenerate it in the same place.
+
+#### 4. Claude API key
+
+Create an API key in the [Claude Console](https://platform.claude.com) and store it
+with `python -m pingme settings set LLM_API_KEY`. Briefs use Claude Haiku 5.5 and
+grade extraction uses Claude Sonnet 5.5; both are configurable in `settings.json`. Without a key, briefs still send,
+without the written summary.
+
+#### 5. First Moodle login
+
+```bash
+python -m pingme relogin
+```
+
+A browser window opens at Moodle. Log in, approve the MFA prompt, and the window
+closes by itself once your dashboard loads. The session is saved to
+`data/browser_state/moodle.json`, a live credential that is git-ignored.
+
+PingMe opens UPEI's Moodle at `https://moodle31.upei.ca`. If UPEI moves it, set
+`moodle.base_url` in `config.yaml`; when a login times out, `relogin` prints the
+address the browser reached.
+
+#### 6. First ingestion
+
+```bash
+python -m pingme ingest --once
+```
+
+You should see a line per source, for example
+`moodle: 23 items, 23 new, 0 modified, 0 removed`.
+
+#### 7. Grade weights and teacher emails (once per semester)
+
+```bash
+python -m pingme grades import
+```
+
+For each course, PingMe finds the outline on the course page and reads it. It
+proposes a grade breakdown with a weight for each Moodle assignment; confirm, edit,
+or skip each course. Only confirmed weights affect ranking; unconfirmed courses are
+ranked by due date. Use `--file outline.pdf --course "CS 2910"` for an outline you
+downloaded yourself, and `grades show` to review.
+
+The same pass records the instructors and TAs the outline names, with their email
+addresses. UPEI Moodle shows students few teachers and no addresses, so outlines
+are where the sender list gets them. An address is kept only if it is written in
+the outline.
+
+#### 8. The Outlook redirect rule
+
+```bash
+python -m pingme allowlist add registrar@upei.ca --label registrar   # optional extras
+python -m pingme allowlist add coop.upei.ca --label "co-op office"   # a whole domain
+python -m pingme senders
+```
+
+`senders` prints your teachers' addresses plus the allowlist. In Outlook on the web:
+**Settings > Mail > Rules > Add new rule**:
+
+- Condition: **From**, paste the addresses.
+- Action: **Redirect to** your PingMe Gmail. Use *Redirect*, not *Forward*: a
+  redirect keeps the professor as the sender, which is how PingMe tags mail by course.
+
+Teachers with no known address are listed separately; add them with
+`allowlist add <address> --label "<course>"`. When a new teacher or address appears
+(in Moodle or a re-imported outline), PingMe emails you and notes it in every brief
+until you run `senders` again.
+
+#### 9. Preview, then run
+
+```bash
+python -m pingme brief daily --dry-run   # print the brief without sending
+python -m pingme brief daily             # send one now
+python -m pingme run                     # start the scheduler
+```
+
+`run` ingests immediately, then every 3 hours, and sends the briefs on schedule.
+Before each brief, if the last ingestion is more than an hour old, it runs a fresh
+one (with a 5-minute limit).
+
+### Tests and lint
+
+```bash
+pytest                  # never contacts UPEI, Gmail, Claude, or GitHub
 ruff check .
 ruff format --check .
 ```
+
+### Building the installer
+
+```bash
+pip install -e ".[build]"
+pyinstaller packaging/pingme.spec --noconfirm   # dist/PingMe/PingMe.exe, one folder
+dist/PingMe/PingMe.exe selfcheck                # bundled files, wizard, keychain, browser driver
+iscc /DAppVersion=0.1.0 packaging/pingme.iss    # dist/installer/PingMe-Setup-0.1.0.exe (Inno Setup 6)
+```
+
+`selfcheck` also works from source (`python -m pingme selfcheck`) and is a quick way
+to see what is missing on a student's machine. To release, bump `__version__` in
+`pingme/__init__.py`, merge, then push a matching tag (`git tag v0.2.0 && git push
+origin v0.2.0`). The Release workflow builds and tests the installer (install,
+self-check, uninstall) and attaches it to a new GitHub Release. Pull requests that
+touch `packaging/` run the same build without releasing. The app checks the latest
+Release once a day and shows a banner when a newer one is out; it never installs
+anything itself (turn the check off under Settings, App updates).
 
 The Moodle fixtures in `tests/fixtures/moodle/` follow standard Moodle 4.x markup,
 not captures of UPEI's Moodle. Before trusting live scraping, replace them with

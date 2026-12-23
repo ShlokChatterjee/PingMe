@@ -291,6 +291,16 @@ def test_cli_does_not_migrate_in_dev_mode(repo, isolated_user_data, monkeypatch,
     assert main(["migrate"]) == 2
 
 
+def test_packaged_app_never_migrates_from_its_working_folder(
+    repo, isolated_user_data, monkeypatch, capsys
+):
+    # Start at login may run PingMe.exe from any folder; that folder is not an old setup.
+    monkeypatch.setattr("sys.frozen", True, raising=False)
+    assert main(["allowlist", "list"]) == 0
+    assert "moved your setup" not in capsys.readouterr().err
+    assert not (isolated_user_data / "settings.json").exists()
+
+
 def test_migrate_command_with_from(tmp_path, repo, isolated_user_data, monkeypatch, capsys):
     monkeypatch.chdir(tmp_path)
     assert main(["migrate", "--from", str(repo)]) == 0

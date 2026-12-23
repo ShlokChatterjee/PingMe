@@ -25,6 +25,14 @@
     {% endif %}
   </header>
   <main>
+    {% if update %}
+    <div id="update-banner" class="banner info" role="status">
+      PingMe {{ update.version }} is available.
+      <button type="button" hx-post="/update/open" hx-target="#update-result" hx-swap="innerHTML">Download</button>
+      <button type="button" data-dismiss="update-banner">Not now</button>
+      <span id="update-result" aria-live="polite"></span>
+    </div>
+    {% endif %}
     {% block content %}{% endblock %}
   </main>
 </body>
