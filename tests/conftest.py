@@ -27,6 +27,13 @@ def isolated_user_data(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Itera
     from pingme.desktop import autostart
 
     monkeypatch.setattr(autostart, "default_backend", lambda: None)
+    # Never ask GitHub for the latest Release from a test.
+    from pingme import updates
+
+    def no_network() -> dict:
+        raise OSError("no network in tests")
+
+    monkeypatch.setattr(updates, "fetch_latest", no_network)
     monkeypatch.setattr(
         desktop_app, "make_notifications", lambda *args, **kwargs: RecordingNotifications()
     )

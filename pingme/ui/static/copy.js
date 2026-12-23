@@ -10,3 +10,11 @@ document.addEventListener("click", function (event) {
     setTimeout(function () { button.textContent = label; }, 1500);
   });
 });
+
+// Dismiss buttons: <button data-dismiss="element-id"> hides that element for this page.
+document.addEventListener("click", function (event) {
+  var button = event.target.closest("[data-dismiss]");
+  if (!button) return;
+  var target = document.getElementById(button.getAttribute("data-dismiss"));
+  if (target) target.remove();
+});

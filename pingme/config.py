@@ -62,6 +62,7 @@ class Settings:
     moodle_base_url: str = "https://moodle31.upei.ca"
     browser: str = "auto"
     start_at_login: bool = True  # desktop app; managed for the normal data folder only
+    check_updates: bool = True  # ask GitHub once a day whether a newer Release is out
 
     # Ingestion (KTD-9, KTD-11)
     ingest_interval_hours: float = 3
@@ -111,6 +112,7 @@ _YAML_FIELDS: dict[tuple[str, ...], str] = {
     ("moodle", "base_url"): "moodle_base_url",
     ("moodle", "browser"): "browser",
     ("app", "start_at_login"): "start_at_login",
+    ("app", "check_updates"): "check_updates",
     ("ingestion", "interval_hours"): "ingest_interval_hours",
     ("ingestion", "fresh_before_brief_minutes"): "fresh_before_brief_minutes",
     ("ingestion", "pre_brief_budget_seconds"): "pre_brief_budget_seconds",

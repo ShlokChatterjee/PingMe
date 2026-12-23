@@ -325,6 +325,10 @@ class PingMeService:
             return None
         return url
 
+    def open_web_page(self, url: str) -> None:
+        """Open a page in the system browser (the update banner's Release page)."""
+        self._link_opener(url)
+
     def open_item_link(self, item_id: int) -> bool:
         """Open the item's Moodle page in the system browser. False if it has none."""
         item = self.item(item_id)

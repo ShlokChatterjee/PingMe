@@ -31,6 +31,7 @@ class LocalServer:
         service: PingMeService,
         on_deleted: Callable[[], None] | None = None,
         start_at_login: Any = None,
+        updates: Any = None,
     ):
         import uvicorn
 
@@ -50,6 +51,7 @@ class LocalServer:
             activation_key=self.activation_key,
             on_show=self._show,
             start_at_login=start_at_login,
+            updates=updates,
         )
         config = uvicorn.Config(app, log_level="warning", lifespan="off", access_log=False)
         self.server = uvicorn.Server(config)
@@ -99,6 +101,7 @@ def run_app(
     server's address so a second launch can show the window.
     """
     from pingme.desktop.app import DesktopApp
+    from pingme.updates import UpdateChecker
 
     if start_at_login is AUTO:
         from pingme.desktop.autostart import StartAtLogin
@@ -110,8 +113,13 @@ def run_app(
         if desktop is not None:
             desktop.on_deleted()
 
-    server = LocalServer(service, on_deleted=deleted, start_at_login=start_at_login)
+    updates = UpdateChecker()
+    server = LocalServer(
+        service, on_deleted=deleted, start_at_login=start_at_login, updates=updates
+    )
     server.start()
+    if service.settings.check_updates:
+        updates.start()
     if instance is not None:
         instance.publish(server.port, server.activation_key)
     log.info("PingMe window server on 127.0.0.1:%d", server.port)
