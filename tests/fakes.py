@@ -153,3 +153,128 @@ class FakeMoodleBrowser:
 
     def close(self) -> None:
         self.closed = True
+
+
+class RecordingNotifications:
+    """Desktop notifications that are only recorded. `fail=True` raises like a broken one."""
+
+    def __init__(self, fail: bool = False):
+        self.fail = fail
+        self.shown: list[Any] = []
+        self.closed = False
+
+    def notify(self, notice: Any) -> None:
+        if self.fail:
+            raise OSError("notifications are switched off")
+        self.shown.append(notice)
+
+    def close(self) -> None:
+        self.closed = True
+
+
+class _Event:
+    def __init__(self) -> None:
+        self.handlers: list[Callable[..., Any]] = []
+
+    def __iadd__(self, handler: Callable[..., Any]) -> _Event:
+        self.handlers.append(handler)
+        return self
+
+    def fire(self) -> bool:
+        """Like pywebview: False if any handler returned False (cancel)."""
+        return all(handler() is not False for handler in self.handlers)
+
+
+class FakeWindow:
+    def __init__(self, title: str, url: str, **kwargs: Any):
+        self.title, self.url, self.kwargs = title, url, kwargs
+        self.events = type("Events", (), {})()
+        self.events.closing = _Event()
+        self.visible = not kwargs.get("hidden", False)
+        self.loaded: list[str] = []
+        self.destroyed = False
+        self.calls: list[str] = []
+
+    def hide(self) -> None:
+        self.calls.append("hide")
+        self.visible = False
+
+    def show(self) -> None:
+        self.calls.append("show")
+        self.visible = True
+
+    def restore(self) -> None:
+        self.calls.append("restore")
+
+    def load_url(self, url: str) -> None:
+        self.loaded.append(url)
+
+    def destroy(self) -> None:
+        self.destroyed = True
+
+    def close_button(self) -> bool:
+        """The user clicks the window's close button: True if it really closed."""
+        closed = self.events.closing.fire()
+        if closed:
+            self.destroyed = True
+        return closed
+
+
+class FakeWebview:
+    """pywebview: create_window, then start() runs `on_start(window)` and returns."""
+
+    def __init__(self, on_start: Callable[[FakeWindow], Any] | None = None):
+        self.windows: list[FakeWindow] = []
+        self.on_start = on_start
+
+    def create_window(self, title: str, url: str, **kwargs: Any) -> FakeWindow:
+        window = FakeWindow(title, url, **kwargs)
+        self.windows.append(window)
+        return window
+
+    def start(self) -> None:
+        if self.on_start is not None:
+            self.on_start(self.windows[0])
+
+
+class FakePystray:
+    """Enough of pystray to build the tray without a desktop session."""
+
+    class MenuItem:
+        def __init__(self, text, action, default=False, checked=None):
+            self.text, self.action, self.default, self.checked = text, action, default, checked
+
+    class Menu:
+        SEPARATOR = "----"
+
+        def __init__(self, *items):
+            self.items = items
+
+    class Icon:
+        def __init__(self, name, icon, title, menu):
+            self.name, self.icon, self.title, self.menu = name, icon, title, menu
+            self.icon_updates = 0
+            self.menu_updates = 0
+            self.running = False
+            self.stopped = False
+            self.notified: list[tuple[str, str]] = []
+
+        def __setattr__(self, key, value):
+            if key == "icon" and hasattr(self, "icon_updates"):
+                object.__setattr__(self, "icon_updates", self.icon_updates + 1)
+            object.__setattr__(self, key, value)
+
+        def run(self):
+            self.running = True
+
+        def run_detached(self):
+            self.running = True
+
+        def stop(self):
+            self.stopped = True
+
+        def update_menu(self):
+            self.menu_updates += 1
+
+        def notify(self, message, title=None):
+            self.notified.append((title, message))
