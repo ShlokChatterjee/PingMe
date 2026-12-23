@@ -109,6 +109,21 @@ class EmailSender:
         return False
 
 
+def email_configured(settings: Settings) -> bool:
+    """True when briefs can be emailed: a PingMe Gmail, its app password, a recipient."""
+    return bool(
+        settings.gmail_address and settings.gmail_app_password and settings.briefing_recipient
+    )
+
+
+def save_brief(db: Database, brief: Briefing, tz: str) -> int:
+    """Store a brief (not yet delivered); returns its id."""
+    _, html, _ = render_brief(brief, tz)
+    return db.save_briefing(
+        brief.type, brief.to_dict(), html, brief.changes_since, brief.generated_at
+    )
+
+
 def deliver_brief(
     db: Database, sender: EmailSender, brief: Briefing, clock: Clock, tz: str
 ) -> tuple[int, bool]:
