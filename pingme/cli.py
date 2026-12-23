@@ -96,6 +96,11 @@ def build_parser() -> argparse.ArgumentParser:
         help="start in the tray without showing the window (used at login)",
     )
 
+    check = sub.add_parser("selfcheck", help="check that this copy of PingMe can run")
+    check.add_argument(
+        "--report", type=Path, help="also write the results to this file (the app has no console)"
+    )
+
     mig = sub.add_parser("migrate", help="import .env, config.yaml, and data/ from a folder")
     mig.add_argument(
         "--from", dest="source", help="folder holding the old setup (default: this folder)"
@@ -365,12 +370,24 @@ def cmd_chat(app: PingMeService, args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_selfcheck(args: argparse.Namespace) -> int:
+    from pingme import __version__
+    from pingme.selfcheck import run_checks
+
+    results = run_checks()
+    lines = [f"PingMe {__version__}", *(r.render() for r in results)]
+    print("\n".join(lines))
+    if args.report:
+        args.report.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    return 0 if all(r.ok for r in results) else 1
+
+
 def maybe_migrate(args: argparse.Namespace) -> None:
     """On the first run outside dev mode, import an old setup from this folder."""
     from pingme.migration import migrate, needs_migration
 
-    if dev_mode() or args.env_file or args.config:
-        return
+    if dev_mode() or args.env_file or args.config or getattr(sys, "frozen", False):
+        return  # the packaged app has no old setup next to it, wherever it was started
     data_dir = resolve_data_dir(args.data_dir)
     if needs_migration(data_dir, Path.cwd()):
         print(migrate(data_dir, Path.cwd()).render(), file=sys.stderr)
@@ -470,6 +487,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     try:
         if args.command == "migrate":
             return cmd_migrate(args)
+        if args.command == "selfcheck":
+            return cmd_selfcheck(args)
         maybe_migrate(args)
         app = make_app(args)
         return COMMANDS[args.command](app, args)
