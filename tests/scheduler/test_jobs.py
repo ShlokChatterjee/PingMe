@@ -92,3 +92,70 @@ def test_undelivered_brief_not_marked(db, settings, clock):
     )
     assert delivered is False
     assert db.get_briefing(briefing_id)["delivered_at"] is None
+
+
+def test_brief_without_email_is_saved_not_sent_and_delivered_by_notification(db, settings, clock):
+    from dataclasses import replace
+
+    no_email = replace(settings, gmail_app_password="")
+    sender, seen = FakeSender(), []
+    briefing_id, delivered = run_brief_job(
+        "daily", db, no_email, clock, None, None, sender, notify=lambda b, e: seen.append(e) or True
+    )
+    assert sender.sent == []  # no attempt, so no retries and no wait
+    assert seen == ["off"] and delivered is True
+    assert db.get_briefing(briefing_id)["delivered_at"] is not None
+
+    # No notification either: saved, but not delivered.
+    briefing_id, delivered = run_brief_job("daily", db, no_email, clock, None, None, sender)
+    assert delivered is False and db.get_briefing(briefing_id)["delivered_at"] is None
+
+
+def test_every_emailed_brief_is_also_notified(db, settings, clock):
+    seen = []
+    _, delivered = run_brief_job(
+        "weekly",
+        db,
+        settings,
+        clock,
+        None,
+        None,
+        FakeSender(),
+        lambda b, e: seen.append((b.type, e)),
+    )
+    _, failed = run_brief_job(
+        "daily",
+        db,
+        settings,
+        clock,
+        None,
+        None,
+        FakeSender(ok=False),
+        lambda b, e: seen.append((b.type, e)),
+    )
+    assert seen == [("weekly", "sent"), ("daily", "failed")]
+    assert delivered is True and failed is False  # a notification does not replace email
+
+
+def test_a_broken_notification_never_stops_the_brief(db, settings, clock):
+    def broken(brief, email):
+        raise OSError("toast service down")
+
+    sender = FakeSender()
+    _, delivered = run_brief_job("daily", db, settings, clock, None, None, sender, broken)
+    assert delivered is True and len(sender.sent) == 1
+
+
+def test_ingestion_runs_at_launch_but_not_after_a_settings_reload(settings):
+    first_runs = {}
+    for ingest_now in (True, False):
+        scheduler = BackgroundScheduler(timezone="America/Halifax")
+        configure_scheduler(
+            scheduler, settings, lambda: None, lambda kind: None, ingest_now=ingest_now
+        )
+        scheduler.start(paused=True)
+        first_runs[ingest_now] = scheduler.get_job("ingest").next_run_time
+        scheduler.shutdown(wait=False)
+    # At launch it runs straight away; after a reload, one interval later.
+    gap = first_runs[False] - first_runs[True]
+    assert abs(gap.total_seconds() - 3 * 3600) < 60

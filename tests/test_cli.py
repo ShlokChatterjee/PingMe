@@ -162,3 +162,35 @@ def test_grade_import_saves_contacts_for_course_without_assignments(cli_env, clo
     assert build_sender_list(db).addresses == ["ghopper@upei.ca"]
     assert any("no Moodle assignments to weight" in line for line in out)
     assert any("pingme senders" in line for line in out)
+
+
+def test_only_one_pingme_runs_per_data_folder(cli_env, monkeypatch, capsys, tmp_path):
+    from pingme.desktop import instance as inst
+
+    monkeypatch.setattr(inst.tempfile, "gettempdir", lambda: str(tmp_path / "locks"))
+    for var, value in (
+        ("MOODLE_ICS_URL", "https://moodle.example.edu/calendar/export_execute.php?a=1"),
+        ("GMAIL_ADDRESS", "bot@gmail.com"),
+        ("GMAIL_APP_PASSWORD", "abcd efgh ijkl mnop"),
+        ("BRIEFING_RECIPIENT", "me@example.com"),
+    ):
+        monkeypatch.setenv(var, value)
+    holder = inst.SingleInstance(cli_env / "data")
+    assert holder.acquire()
+    try:
+        assert main(["run"]) == 1
+        assert "already running" in capsys.readouterr().err
+        # A second `app` asks the first to show its window; nobody answers here.
+        assert main(["app", "--no-window"]) == 1
+        assert "already running" in capsys.readouterr().err
+
+        monkeypatch.setattr(inst, "show_running", lambda instance, post=None: True)
+        assert main(["app"]) == 0
+        assert "its window is now showing" in capsys.readouterr().out
+    finally:
+        holder.release()
+
+
+def test_app_command_has_hidden_start():
+    args = build_parser().parse_args(["app", "--hidden"])
+    assert args.hidden and not args.no_window

@@ -247,6 +247,39 @@ class Ingestor:
         self.moodle.record_success()
 
 
+class NotifierGroup:
+    """Tells the student through every channel (email, desktop notification).
+
+    It counts as notified when any channel worked, so a broken email setup does not
+    repeat the desktop notification every cycle; it raises only if all failed.
+    """
+
+    def __init__(self, channels: list[Notifier]):
+        self.channels = channels
+
+    def session_expired(self, status: SourceStatus) -> None:
+        self._each("session_expired", status)
+
+    def new_teachers(self, teachers: list[Teacher]) -> None:
+        self._each("new_teachers", teachers)
+
+    def _each(self, method: str, *args: object) -> None:
+        errors: list[Exception] = []
+        for channel in self.channels:
+            try:
+                getattr(channel, method)(*args)
+            except Exception as exc:
+                log.warning(
+                    "%s notice through %s failed (%s)",
+                    method,
+                    type(channel).__name__,
+                    type(exc).__name__,
+                )
+                errors.append(exc)
+        if errors and len(errors) == len(self.channels):
+            raise errors[0]
+
+
 class EmailNotifier:
     """Sends notifications through the PingMe Gmail."""
 

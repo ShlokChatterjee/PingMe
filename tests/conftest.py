@@ -9,7 +9,7 @@ import pytest
 from pingme import paths
 from pingme.clock import FixedClock
 from pingme.config import Settings
-from tests.fakes import FakeKeyring
+from tests.fakes import FakeKeyring, RecordingNotifications
 
 FIXTURES = Path(__file__).parent / "fixtures"
 
@@ -22,6 +22,14 @@ def isolated_user_data(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Itera
     monkeypatch.delenv(paths.DEV_ENV, raising=False)
     previous = keyring.get_keyring()
     keyring.set_keyring(FakeKeyring())
+    # Never register a real login item or show a real notification from a test.
+    from pingme.desktop import app as desktop_app
+    from pingme.desktop import autostart
+
+    monkeypatch.setattr(autostart, "default_backend", lambda: None)
+    monkeypatch.setattr(
+        desktop_app, "make_notifications", lambda *args, **kwargs: RecordingNotifications()
+    )
     yield user_data
     keyring.set_keyring(previous)
 

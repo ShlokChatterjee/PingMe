@@ -418,3 +418,40 @@ def test_capture_uses_the_browser_and_closes_it(service, parts, tmp_path, monkey
     assert folder == tmp_path / "cap"
     assert result.records == []
     assert parts["browser"].closed
+
+
+def test_pause_holds_the_scheduler_until_resumed(service, settings):
+    service.pause()
+    scheduler = service.start_scheduler(BackgroundScheduler(timezone=settings.timezone))
+    try:
+        from apscheduler.schedulers.base import STATE_PAUSED, STATE_RUNNING
+
+        assert service.paused and service.status().paused
+        assert scheduler.state == STATE_PAUSED
+        service.resume()
+        assert scheduler.state == STATE_RUNNING and not service.status().paused
+        service.pause()
+        assert scheduler.state == STATE_PAUSED
+    finally:
+        service.stop()
+
+
+def test_desktop_notifications_join_email_for_ingestion_notices(service, settings):
+    from pingme.desktop.notify import DesktopIngestNotices
+    from tests.fakes import RecordingNotifications
+
+    svc = PingMeService(settings, db=service.db, clock=service.clock, sender=FakeSender())
+    channels = [type(c).__name__ for c in svc.ingestor.notifier.channels]
+    assert channels == ["EmailNotifier"]
+    svc.set_notifications(RecordingNotifications())
+    channels = svc.ingestor.notifier.channels
+    assert [type(c).__name__ for c in channels] == ["EmailNotifier", "DesktopIngestNotices"]
+    assert isinstance(channels[1], DesktopIngestNotices)
+
+
+def test_status_lists_only_configured_sources(service, settings):
+    from dataclasses import replace
+
+    assert service.status().configured_sources == ("moodle", "moodle_ics", "gmail")
+    service.settings = replace(settings, moodle_ics_url="", gmail_app_password="")
+    assert service.status().configured_sources == ("moodle",)

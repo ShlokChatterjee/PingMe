@@ -84,11 +84,16 @@ def build_parser() -> argparse.ArgumentParser:
     chat = sub.add_parser("chat", help="ask questions about your courses")
     chat.add_argument("--redact", action="store_true", help="hide email bodies from the model")
 
-    app_cmd = sub.add_parser("app", help="open the PingMe window (Status and Settings)")
+    app_cmd = sub.add_parser("app", help="open PingMe in a window, with a tray icon")
     app_cmd.add_argument(
         "--no-window",
         action="store_true",
         help="serve the window's page and print its address instead of opening a window",
+    )
+    app_cmd.add_argument(
+        "--hidden",
+        action="store_true",
+        help="start in the tray without showing the window (used at login)",
     )
 
     mig = sub.add_parser("migrate", help="import .env, config.yaml, and data/ from a folder")
@@ -310,16 +315,44 @@ def cmd_brief(app: PingMeService, args: argparse.Namespace) -> int:
     return 0 if delivered else 1
 
 
+ALREADY_RUNNING = (
+    "PingMe is already running for this data folder (the desktop app or `pingme run`). "
+    "Quit it first."
+)
+
+
 def cmd_run(app: PingMeService, args: argparse.Namespace) -> int:
-    with contextlib.suppress(SystemExit):
-        app.run_forever()
+    from pingme.desktop.instance import SingleInstance
+
+    instance = SingleInstance(app.settings.data_dir)
+    if not instance.acquire():  # two schedulers would send every brief twice
+        print(ALREADY_RUNNING, file=sys.stderr)
+        return 1
+    try:
+        with contextlib.suppress(SystemExit):
+            app.run_forever()
+    finally:
+        instance.release()
     return 0
 
 
 def cmd_app(app: PingMeService, args: argparse.Namespace) -> int:
+    from pingme.desktop.instance import SingleInstance, show_running
     from pingme.ui.launcher import run_app
 
-    return run_app(app, open_window=not args.no_window)
+    instance = SingleInstance(app.settings.data_dir)
+    if not instance.acquire():
+        if show_running(instance):
+            print("PingMe is already running; its window is now showing.")
+            return 0
+        print(ALREADY_RUNNING, file=sys.stderr)
+        return 1
+    try:
+        return run_app(
+            app, open_window=not args.no_window, start_hidden=args.hidden, instance=instance
+        )
+    finally:
+        instance.release()
 
 
 def cmd_chat(app: PingMeService, args: argparse.Namespace) -> int:

@@ -258,3 +258,31 @@ def test_progress_reports_skipped_sources_and_survives_a_broken_callback(db, set
         raise RuntimeError("display gone")
 
     assert make(db, settings, clock).run(progress=broken).by_source("moodle").new == 1
+
+
+def test_notifier_group_counts_any_channel_that_worked():
+    from pingme.ingest import NotifierGroup
+    from pingme.storage.models import Teacher
+
+    class Channel:
+        def __init__(self, fail=False):
+            self.fail, self.calls = fail, []
+
+        def session_expired(self, status):
+            self.calls.append("expired")
+            if self.fail:
+                raise OSError("down")
+
+        def new_teachers(self, teachers):
+            self.calls.append(len(teachers))
+            if self.fail:
+                raise OSError("down")
+
+    email, desktop = Channel(fail=True), Channel()
+    group = NotifierGroup([email, desktop])
+    group.session_expired(SourceStatus("moodle", state="expired"))  # does not raise
+    group.new_teachers([Teacher("CS 2910", "Grace Hopper")])
+    assert email.calls == desktop.calls == ["expired", 1]
+
+    with pytest.raises(OSError):
+        NotifierGroup([Channel(fail=True), Channel(fail=True)]).session_expired(None)

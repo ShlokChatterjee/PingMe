@@ -1,0 +1,10 @@
+<form id="start-at-login" class="card" hx-post="/settings/start-at-login" hx-target="#start-at-login" hx-swap="outerHTML" hx-trigger="change">
+  <h2>Desktop</h2>
+  <label class="inline">
+    <input type="checkbox" name="start_at_login" {% if start_at_login_on %}checked{% endif %}>
+    Start PingMe when I sign in to this computer
+  </label>
+  <p class="muted">PingMe starts in the tray, so briefs go out even if you never open the window. On by default.</p>
+  {% if start_at_login_note %}<p class="muted">{{ start_at_login_note }}</p>{% endif %}
+  {% if start_at_login_notice %}<p class="notice {{ start_at_login_notice[0] }}" role="status">{{ start_at_login_notice[1] }}</p>{% endif %}
+</form>
